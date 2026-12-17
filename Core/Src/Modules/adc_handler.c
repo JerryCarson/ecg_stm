@@ -1,207 +1,89 @@
 #include "main.h"
 #include "adc_handler.h"
 #include <stdbool.h>
-// #include "stm32g4xx_dmamux.h"
 
-volatile bool adc1_batch_size_reached = false;
-volatile bool adc2_batch_size_reached = false;
-
-// TODO 3-byte DMA buffer alignment is dangerous
-//  volatile uint8_t g_spi1_buf[4] __attribute__((aligned(4)));
-//  and ignore last byte.
-volatile uint8_t g_spi1_buf[4] __attribute__((aligned(4)));
-volatile uint8_t g_spi2_buf[4] __attribute__((aligned(4)));
-const uint8_t SPI_DUMMY_TX[] = {0x00, 0x00, 0x00, 0x00};
-volatile uint32_t g_adc1_error_count = 0;
-volatile uint32_t g_adc2_error_count = 0;
-
-AdcRingBuffer_t adc1_buf;
-AdcRingBuffer_t adc2_buf;
+uint32_t DMAINT_DUR = 0;
+uint32_t DRDYINT_DUR = 0;
 
 adc_context adc1_ctx =
     {
-        .dma = DMA1,
-        .teif_rx_ch = DMA_ISR_TEIF2,
-        .tcif_rx_ch = DMA_ISR_TCIF2,
-        .htif_rx_ch = DMA_ISR_HTIF2,
+        .dma_ctx.dma = DMA1,
+        .dma_ctx.dmamux_ch = DMAMUX1_Channel2,
+        .dma_ctx.RX_transfer_err = DMA_ISR_TEIF2,
+        .dma_ctx.RX_transfer_cplt = DMA_ISR_TCIF2,
+        .dma_ctx.RX_half_transfer_cplt = DMA_ISR_HTIF2,
+        .dma_ctx.TX_transfer_err = DMA_ISR_TEIF3,
+        .dma_ctx.TX_transfer_cplt = DMA_ISR_TCIF3,
+        .dma_ctx.TX_half_transfer_cplt = DMA_ISR_HTIF3,
+        .dma_ctx.rx_channel = DMA1_Channel2,
+        .dma_ctx.tx_channel = DMA1_Channel3,
+        .dma_ctx.rx_buffer = ADC1_rxbuf,
+        .dma_ctx.tx_buffer = ADC1_txbuf,
 
-        .teif_tx_ch = DMA_ISR_TEIF3,
-        .tcif_tx_ch = DMA_ISR_TCIF3,
-        .htif_tx_ch = DMA_ISR_HTIF3,
-
-        .rx = DMA1_Channel2,
-        .tx = DMA1_Channel3,
-
-        .rx_irq = DMA1_Channel2_IRQn, //TODO везде заменить на контекст
-        .drdy_irq = EXTI15_10_IRQn,
+        .drdy_irq = EXTI1_IRQn,
 
         .spi = SPI1,
-
-        .cs_port = CS_1_GPIO_Port,
-        .cs_pin = CS_1_Pin,
 
         .start_port = START_1_GPIO_Port,
         .start_pin = START_1_Pin,
 
-        .error_count = &g_adc1_error_count,
+        .errs.DMA_Still_active = 0,
+        .errs.DMA_Transfer_error = 0,
+        .errs.SPI_Busy = 0,
+        .errs.Samples_RB_overflow = 0,
+        .errs.USB_Queue_full = 0,
+        .errs.RX_Transfer_not_complete = 0,
 
-        .adc_buf = &adc1_buf,
-
-        .batch_count = 0,
-        .batch_IsReady = &adc1_batch_size_reached,
-        .spi_buf = g_spi1_buf,
-        .DRDY_IsLow = 0,
         .data_type = DATA_SPI_1,
-        .uplink_stream = &EXT_ADC1_Stream};
+        .uplink_stream = &EXT_ADC1_Stream,
+
+        .flags.ht_ready = false,
+        .flags.tc_ready = false,
+
+        .dmamux.EXTI_ID = 1,
+        .dmamux.periph_ID = 11
+
+};
 
 adc_context adc2_ctx =
     {
-        .dma = DMA2,
-        .teif_rx_ch = DMA_ISR_TEIF1,
-        .tcif_rx_ch = DMA_ISR_TCIF1,
-        .htif_rx_ch = DMA_ISR_HTIF1,
+        .dma_ctx.dma = DMA2,
+        .dma_ctx.dmamux_ch = DMAMUX1_Channel9, // DMA2_Channel2 (SPI2_TX) mux; on G431 the same register was DMAMUX1_Channel7
+        .dma_ctx.RX_transfer_err = DMA_ISR_TEIF1,
+        .dma_ctx.RX_transfer_cplt = DMA_ISR_TCIF1,
+        .dma_ctx.RX_half_transfer_cplt = DMA_ISR_HTIF1,
+        .dma_ctx.TX_transfer_err = DMA_ISR_TEIF2,
+        .dma_ctx.TX_transfer_cplt = DMA_ISR_TCIF2,
+        .dma_ctx.TX_half_transfer_cplt = DMA_ISR_HTIF2,
+        .dma_ctx.rx_channel = DMA2_Channel1,
+        .dma_ctx.tx_channel = DMA2_Channel2,
+        .dma_ctx.rx_buffer = ADC2_rxbuf,
+        .dma_ctx.tx_buffer = ADC2_txbuf,
 
-        .teif_tx_ch = DMA_ISR_TEIF2,
-        .tcif_tx_ch = DMA_ISR_TCIF2,
-        .htif_tx_ch = DMA_ISR_HTIF2,
-
-        .rx = DMA2_Channel1,
-        .tx = DMA2_Channel2,
-
-        .rx_irq = DMA2_Channel1_IRQn,
-        .drdy_irq = EXTI15_10_IRQn,
+        .drdy_irq = EXTI9_5_IRQn,
 
         .spi = SPI2,
-
-        .cs_port = CS_2_GPIO_Port,
-        .cs_pin = CS_2_Pin,
 
         .start_port = START_2_GPIO_Port,
         .start_pin = START_2_Pin,
 
-        .error_count = &g_adc2_error_count,
+        .errs.DMA_Still_active = 0,
+        .errs.DMA_Transfer_error = 0,
+        .errs.SPI_Busy = 0,
+        .errs.Samples_RB_overflow = 0,
+        .errs.USB_Queue_full = 0,
+        .errs.RX_Transfer_not_complete = 0,
 
-        .adc_buf = &adc2_buf,
-
-        .batch_count = 0,
-        .batch_IsReady = &adc2_batch_size_reached,
-        .spi_buf = g_spi2_buf,
-        .DRDY_IsLow = 0,
         .data_type = DATA_SPI_2,
-        .uplink_stream = &EXT_ADC2_Stream};
+        .uplink_stream = &EXT_ADC2_Stream,
 
-void ADC_Handler_Init(void)
-{
-    /*
-       CubeMX should have initialized SPI, DMA, and GPIO.
-       We only ensure DMA is disabled initially so we can control it manually.
-    */
-    // TODO переделать, вызывать из контекста
-    /* Disable DMA Channels initially */
-    DMA1_Channel2->CCR &= ~DMA_CCR_EN; // SPI1 RX
-    DMA1_Channel3->CCR &= ~DMA_CCR_EN; // SPI1 TX
-    DMA2_Channel1->CCR &= ~DMA_CCR_EN; // SPI2 RX
-    DMA2_Channel2->CCR &= ~DMA_CCR_EN; // SPI2 TX
+        .flags.ht_ready = false,
+        .flags.tc_ready = false,
 
-    DMA2_Channel1->CCR |= DMA_CCR_TCIE;
-    DMA1_Channel2->CCR |= DMA_CCR_TCIE;
+        .dmamux.EXTI_ID = 9,
+        .dmamux.periph_ID = 13
 
-    // adc1_ctx.tx->CPAR
-    // adc1_ctx.spi->DR
-    adc1_ctx.tx->CPAR = (uint32_t)&adc1_ctx.spi->DR; // Peripheral address is SPI data register
-    adc1_ctx.rx->CPAR = (uint32_t)&adc1_ctx.spi->DR; // TODO Попробовать переместить настройку CPAR регистров в Init-функцию для ускорения работы
-
-    adc2_ctx.tx->CPAR = (uint32_t)&adc2_ctx.spi->DR;
-    adc2_ctx.rx->CPAR = (uint32_t)&adc2_ctx.spi->DR;
-
-    SPI1->CR1 |= SPI_CR1_SPE;
-    SPI2->CR1 |= SPI_CR1_SPE;
-
-    SPI1->CR2 |= SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN;
-    SPI2->CR2 |= SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN;
-
-    /* Set CS Pins High (Inactive) */
-    CS_1_GPIO_Port->BSRR = (uint32_t)CS_1_Pin;
-    CS_2_GPIO_Port->BSRR = (uint32_t)CS_2_Pin;
-}
-
-void SPI_DMA_TX_RX_byte_array(adc_context *ctx, //-V2506
-                              const uint8_t *tx_buf,
-                              volatile uint8_t *rx_buf,
-                              uint8_t len,
-                              bool uses_rx_cplt_interrupt)
-{
-    /* Check if DMA still active */
-    if (((ctx->rx->CCR & DMA_CCR_EN) != 0U) || ((ctx->tx->CCR & DMA_CCR_EN) != 0U))
-    {
-        ctx->error_count++;
-        return;
-    }
-
-    // Disable DMA channels
-    ctx->rx->CCR &= ~DMA_CCR_EN;
-    ctx->tx->CCR &= ~DMA_CCR_EN;
-    __DSB();
-    // ctx->tx->CPAR = (uint32_t)&ctx->spi->DR; // Peripheral address is SPI data register
-    // ctx->rx->CPAR = (uint32_t)&ctx->spi->DR;
-    // __DSB();
-    ctx->tx->CMAR = (uint32_t)tx_buf; // Memory address of TX buffer
-    ctx->tx->CNDTR = len;             // Number of bytes to transfer
-    __DSB();
-    ctx->rx->CMAR = (uint32_t)rx_buf; // Memory address of RX buffer
-    ctx->rx->CNDTR = len;             // Number of bytes to transfer
-    __DSB();
-
-    // Clear pending DMA flags
-    ctx->dma->IFCR = ctx->tcif_tx_ch | ctx->teif_tx_ch | ctx->htif_tx_ch |
-                     ctx->tcif_rx_ch | ctx->teif_rx_ch | ctx->htif_rx_ch;
-
-    // Pull CS LOW
-    // uint8_t del = 100;
-    ctx->cs_port->BSRR = (uint32_t)ctx->cs_pin << 16U;
-    __DSB();
-    // for (size_t i = 0; i < del; i++)
-    // {
-    //     __NOP();
-    // }
-    // __DSB();
-    // __ISB();
-    // Enable DMA channels
-    ctx->rx->CCR |= DMA_CCR_EN;
-    ctx->tx->CCR |= DMA_CCR_EN;
-
-    if (uses_rx_cplt_interrupt)
-    {
-        // If using RX complete interrupt, just return and let the ISR handle the rest
-        return;
-    }
-
-    while (((ctx->dma->ISR & ctx->tcif_tx_ch) == 0U) && ((ctx->dma->ISR & ctx->tcif_rx_ch) == 0U))
-    {
-    };
-
-    while ((ctx->spi->SR & SPI_SR_BSY) != 0U)
-    {
-    };
-
-    __DSB();
-    // __ISB();
-    // for (size_t i = 0; i < del; i++)
-    // {
-    //     __NOP();
-    // }
-    // __DSB();
-    // __ISB();
-    // Pull CS HIGH
-    ctx->cs_port->BSRR = ctx->cs_pin;
-
-    ctx->rx->CCR &= ~DMA_CCR_EN;
-    ctx->tx->CCR &= ~DMA_CCR_EN;
-
-    // Clear DMA flags
-    ctx->dma->IFCR = ctx->tcif_tx_ch | ctx->teif_tx_ch | ctx->htif_tx_ch |
-                     ctx->tcif_rx_ch | ctx->teif_rx_ch | ctx->htif_rx_ch;
-}
+};
 
 static const uint16_t ADC_setup_regs[] =
     {
@@ -215,171 +97,232 @@ static const uint16_t ADC_setup_regs[] =
         // 0x0908U
 };
 
+/**
+ * @brief Stop the hardware-synchronized SPI-DMA capture in a safe way.
+ * @details Disables new DMAMUX sync events and SPI DMA requests, waits for any
+ *          in-flight 3-byte burst to finish, disables DMA channels and drains the
+ *          SPI RX FIFO. After this call the SPI can be used in polling mode.
+ * @note The SPI frame alignment may be broken if a burst was interrupted inside
+ *       a frame; always follow with ADC_SendFrameReset_3Wire() or
+ *       ADC_SendResetPattern() before issuing register commands.
+ */
+void ADC_DMA_Stop(adc_context *ctx)
+{
+    ctx->dma_ctx.dmamux_ch->CCR &= ~DMAMUX_CxCR_SE;
+    __DSB();
+    ctx->spi->CR2 &= ~(SPI_CR2_TXDMAEN | SPI_CR2_RXDMAEN);
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+    ctx->dma_ctx.rx_channel->CCR &= ~DMA_CCR_EN;
+    ctx->dma_ctx.tx_channel->CCR &= ~DMA_CCR_EN;
+    __DSB();
+    // Let any stray request that slipped through finish and drain the RX FIFO
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+}
+
+/**
+ * @brief Re-arm DMA channels and enable hardware-synchronized capture.
+ * @details Resets the TX/RX DMA pointers (RX ring starts at buffer[0], TX burst
+ *          is 3 bytes), clears stale DMA flags/ready flags, reprograms DMAMUX
+ *          (this also resets its internal sync request counter) and re-enables
+ *          the SPI DMA requests.
+ */
+void ADC_DMA_Restart(adc_context *ctx)
+{
+    ctx->dma_ctx.tx_channel->CPAR = (uint32_t)&ctx->spi->DR;
+    ctx->dma_ctx.tx_channel->CMAR = (uint32_t)ctx->dma_ctx.tx_buffer;
+    ctx->dma_ctx.tx_channel->CNDTR = 3U;
+    ctx->dma_ctx.rx_channel->CPAR = (uint32_t)&ctx->spi->DR;
+    ctx->dma_ctx.rx_channel->CMAR = (uint32_t)ctx->dma_ctx.rx_buffer;
+    ctx->dma_ctx.rx_channel->CNDTR = BUFSIZE;
+
+    const uint32_t flags_mask = ctx->dma_ctx.RX_transfer_cplt |
+                                ctx->dma_ctx.RX_half_transfer_cplt |
+                                ctx->dma_ctx.RX_transfer_err |
+                                ctx->dma_ctx.TX_transfer_cplt |
+                                ctx->dma_ctx.TX_half_transfer_cplt |
+                                ctx->dma_ctx.TX_transfer_err;
+    ctx->dma_ctx.dma->IFCR = flags_mask;
+    ctx->flags.ht_ready = false;
+    ctx->flags.tc_ready = false;
+
+    __DSB();
+    ctx->dma_ctx.rx_channel->CCR |= DMA_CCR_EN;
+    ctx->dma_ctx.tx_channel->CCR |= DMA_CCR_EN;
+    __DSB();
+    ctx->dma_ctx.dmamux_ch->CCR = (ctx->dmamux.periph_ID << DMAMUX_CxCR_DMAREQ_ID_Pos) |
+                                  (ctx->dmamux.EXTI_ID << DMAMUX_CxCR_SYNC_ID_Pos) |
+                                  (2U << DMAMUX_CxCR_SPOL_Pos) |
+                                  (2U << DMAMUX_CxCR_NBREQ_Pos) |
+                                  DMAMUX_CxCR_SE;
+    __DSB();
+    ctx->spi->CR2 |= (SPI_CR2_TXDMAEN | SPI_CR2_RXDMAEN);
+}
+
+/**
+ * @brief 3-wire SPI frame reset (SBAS946 8.5.9.1).
+ * @details Sends 63 consecutive ones followed by one zero (64 SCLK). The 65th
+ *          SCLK starts a new SPI frame. Restores frame synchronization after an
+ *          interrupted DMA burst without resetting the ADC registers.
+ * @note SPI must be in polling mode (DMA requests disabled).
+ */
+void ADC_SendFrameReset_3Wire(adc_context *ctx)
+{
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    for (uint8_t i = 0; i < 7U; i++)
+    {
+        while (!(ctx->spi->SR & SPI_SR_TXE))
+        {
+        }
+        *(__IO uint8_t *)&ctx->spi->DR = 0xFFU;
+    }
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+    {
+    }
+    *(__IO uint8_t *)&ctx->spi->DR = 0xFEU; // 7 ones + 0: total 63 ones then one zero
+
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+    for (uint32_t i = 0; i < 1700U; i++)
+    {
+        __NOP();
+    }
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+}
+
+/**
+ * @brief Reset ADS127L11 by SPI input pattern (SBAS946 8.4.5.3, Pattern 1).
+ * @details Sends 1023 consecutive ones + one zero. This pattern resets the ADC in
+ *          both 3- and 4-wire modes. After the reset the ADC samples the CS pin:
+ *          CS held low (no-CS hardware wiring) selects 3-wire SPI mode, and the
+ *          SCLK frame counter is aligned to the next frame.
+ * @note SPI must be in polling mode (DMA requests disabled).
+ */
+static void ADC_SendResetPattern(adc_context *ctx)
+{
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    for (uint16_t i = 0; i < 127U; i++)
+    {
+        while (!(ctx->spi->SR & SPI_SR_TXE))
+        {
+        }
+        *(__IO uint8_t *)&ctx->spi->DR = 0xFFU;
+    }
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+    {
+    }
+    *(__IO uint8_t *)&ctx->spi->DR = 0xFEU; // 7 ones + 0: total 1023 ones then one zero
+
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+
+    for (uint32_t i = 0; i < 1700U; i++)
+    {
+        __NOP();
+    }
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+}
+
 void ADC_setup(adc_context *ctx)
 {
-    static uint8_t tx_buf[2];   // TX buffer for 1 register
-    static uint8_t rx_dummy[2]; // dummy RX buffer
+    ADC_DMA_Stop(ctx);
 
-    // ctx->start_port->BSRR = ctx->start_pin;
-    // ctx->start_port->BSRR = (uint32_t)ctx->start_pin << 16U; // Pull START LOW
-
-    // Disable EXTI interrupts to prevent DRDY ISR firing
-    NVIC_DisableIRQ(EXTI4_IRQn);
-    NVIC_DisableIRQ(EXTI15_10_IRQn);
-    NVIC_DisableIRQ(DMA1_Channel2_IRQn);
-    NVIC_DisableIRQ(DMA2_Channel1_IRQn);
-
-    // Stop DMA channels if running
-    ctx->rx->CCR &= ~DMA_CCR_EN;
-    ctx->tx->CCR &= ~DMA_CCR_EN;
-    // uint8_t del = 100;
+    // Full SPI reset pattern: brings the ADC into 3-wire mode (CS is low) and
+    // aligns frames even if the previous DMA burst was cut in the middle.
+    ADC_SendResetPattern(ctx);
 
     for (uint16_t i = 0; i < sizeof(ADC_setup_regs) / sizeof(*ADC_setup_regs); i++)
     {
-        // Disable DMA channels
-        ctx->rx->CCR &= ~DMA_CCR_EN;
-        ctx->tx->CCR &= ~DMA_CCR_EN;
-        __DSB();
-        ctx->tx->CPAR = (uint32_t)&ctx->spi->DR; // Peripheral address is SPI data register
-        ctx->rx->CPAR = (uint32_t)&ctx->spi->DR;
-        __DSB();
-        // Split 16-bit register into MSB/LSB
-        tx_buf[0] = (uint8_t)(((ADC_setup_regs[i] >> 8) & 0xFFU) + 0x80U); // 0x80 sets WRITE operation
-        tx_buf[1] = (uint8_t)(ADC_setup_regs[i] & 0xFFU);
-
-        // Set DMA addresses and counts for this 2-byte transfer
-        ctx->tx->CMAR = (uint32_t)tx_buf;
-        ctx->tx->CNDTR = 2U;
-        __DSB();
-        ctx->rx->CMAR = (uint32_t)rx_dummy;
-        ctx->rx->CNDTR = 2U;
-        __DSB();
-        // 4️⃣ Clear pending DMA flags
-        ctx->dma->IFCR = ctx->tcif_tx_ch | ctx->teif_tx_ch | ctx->htif_tx_ch |
-                         ctx->tcif_rx_ch | ctx->teif_rx_ch | ctx->htif_rx_ch;
-
-        // Clear SPI flags properly (read, don't write)
-        (void)ctx->spi->SR;
-        (void)ctx->spi->DR; // Flush any stale data
-
-        // Pull CS LOW for this register
-        ctx->cs_port->BSRR = (uint32_t)ctx->cs_pin << 16U;
-
-        __DSB();
-        // for (size_t j = 0; j < del; j++)
-        // {
-        //     __NOP();
-        // }
-        // __DSB();
-        // __ISB();
-
-        // HAL_Delay(1);
-        __DSB();
-        // Enable DMA channels
-        ctx->rx->CCR |= DMA_CCR_EN;
-        ctx->tx->CCR |= DMA_CCR_EN;
-
-        // *(volatile uint8_t *)&ctx->spi->DR = 0x00;
-
-        while (((ctx->dma->ISR & ctx->tcif_tx_ch) == 0U) && ((ctx->dma->ISR & ctx->tcif_rx_ch) == 0U))
-        {
-        };
-
-        // while ((!(ctx->dma->ISR & ctx->tcif_tx_ch)) && !(ctx->dma->ISR & ctx->tcif_rx_ch))
-        //     ;
-
-        // 2️⃣ Wait for SPI transmit buffer/FIFO to empty (TXE)
-        // timeout = 10000;
-        while ((ctx->spi->SR & SPI_SR_TXE) == 0U)
-        {
-        };
-
-        while ((ctx->spi->SR & SPI_SR_BSY) != 0U)
-        {
-        };
-
-        // Pull CS HIGH
-        // HAL_Delay(10);
-        // __NOP();
-
-        __DSB();
-        // __ISB();
-        // for (size_t j = 0; j < del; j++)
-        // {
-        //     __NOP();
-        // }
-        // __DSB();
-        // __ISB();
-
-        ctx->cs_port->BSRR = ctx->cs_pin;
-
-        // Clear DMA flags
-        ctx->dma->IFCR = ctx->tcif_tx_ch | ctx->teif_tx_ch | ctx->htif_tx_ch |
-                         ctx->tcif_rx_ch | ctx->teif_rx_ch | ctx->htif_rx_ch;
+        ADC_SendCommand(ctx, ((ADC_setup_regs[i] >> 8) & 0xFF), (ADC_setup_regs[i] & 0xFF));
     }
 
-    ctx->rx->CCR &= ~DMA_CCR_EN;
-    ctx->tx->CCR &= ~DMA_CCR_EN;
+    while (ctx->spi->SR & SPI_SR_BSY)
+    {
+    }
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
 
-    // Re-enable EXTI interrupts
-    NVIC_EnableIRQ(EXTI4_IRQn);
-    NVIC_EnableIRQ(EXTI15_10_IRQn);
-    NVIC_EnableIRQ(DMA1_Channel2_IRQn);
-    NVIC_EnableIRQ(DMA2_Channel1_IRQn);
-
-    // ctx->start_port->BSRR = (uint32_t)ctx->start_pin << 16U; // Pull START LOW
-    // HAL_Delay(100);
-    // ctx->start_port->BSRR = ctx->start_pin;
+    ADC_DMA_Restart(ctx);
 }
 
-void ADC_set_reg(adc_context *ctx, uint8_t reg_addr, uint8_t reg_val)
+void ADC_SendCommand(adc_context *ctx, uint8_t cmd, uint8_t data)
 {
-    static uint8_t tx_buf[2];   // TX buffer for 1 register
-    static uint8_t rx_dummy[2]; // dummy RX buffer
+    // ctx->dma_ctx.rx_channel->CCR &= ~DMA_CCR_EN;
+    // ctx->dma_ctx.tx_channel->CCR &= ~DMA_CCR_EN;
 
-    tx_buf[0] = (uint8_t)(((reg_addr) & 0xFFU) + 0x80U); // 0x80 sets WRITE operation
-    tx_buf[1] = (uint8_t)(reg_val & 0xFFU);
+    while (ctx->spi->SR & SPI_SR_BSY)
+        ;
 
-    // Set DMA addresses and counts for this 2-byte transfer
-    ctx->tx->CMAR = (uint32_t)tx_buf;
-    ctx->tx->CNDTR = 2U;
-    ctx->rx->CMAR = (uint32_t)rx_dummy;
-    ctx->rx->CNDTR = 2U;
-    // Clear pending DMA flags
-    ctx->dma->IFCR = ctx->tcif_tx_ch | ctx->teif_tx_ch | ctx->htif_tx_ch |
-                     ctx->tcif_rx_ch | ctx->teif_rx_ch | ctx->htif_rx_ch;
-
-    // Clear SPI flags properly (read, don't write)
-    (void)ctx->spi->SR;
-    (void)ctx->spi->DR; // Flush any stale data
-
-    // Pull CS LOW for this register
-    ctx->cs_port->BSRR = (uint32_t)ctx->cs_pin << 16U;
-    __DSB();
-    // Enable DMA channels
-    ctx->rx->CCR |= DMA_CCR_EN;
-    ctx->tx->CCR |= DMA_CCR_EN;
-
-    while (((ctx->dma->ISR & ctx->tcif_tx_ch) == 0U) && ((ctx->dma->ISR & ctx->tcif_rx_ch) == 0U))
+    while (ctx->spi->SR & SPI_SR_RXNE)
     {
-    };
+        (void)ctx->spi->DR;
+    }
 
-    while ((ctx->spi->SR & SPI_SR_TXE) == 0U)
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = 0x00;
+
+    // for (size_t i = 0; i < 200; i++)
+    // {
+    //     __NOP();
+    // }
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = cmd + 0x80U; // Отправляем первый байт (Команда)
+
+    // for (size_t i = 0; i < 200; i++)
+    // {
+    //     __NOP();
+    // }
+
+    // Ждем готовности для следующего байта
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = data; // Отправляем второй байт (Данные/байт-заполнитель)
+
+    // Ждем окончания всей транзакции перед тем как идти дальше
+    while (ctx->spi->SR & SPI_SR_BSY)
+        ;
+
+    for (size_t i = 0; i < 200; i++)
     {
-    };
-
-    while ((ctx->spi->SR & SPI_SR_BSY) != 0U)
-    {
-    };
-
-    __DSB();
-
-    ctx->cs_port->BSRR = ctx->cs_pin;
-
-    // Clear DMA flags
-    ctx->dma->IFCR = ctx->tcif_tx_ch | ctx->teif_tx_ch | ctx->htif_tx_ch |
-                     ctx->tcif_rx_ch | ctx->teif_rx_ch | ctx->htif_rx_ch;
-
-    ctx->rx->CCR &= ~DMA_CCR_EN;
-    ctx->tx->CCR &= ~DMA_CCR_EN;
+        __NOP();
+    }
+    // ctx->dma_ctx.rx_channel->CCR |= DMA_CCR_EN;
+    // ctx->dma_ctx.tx_channel->CCR |= DMA_CCR_EN;
 }

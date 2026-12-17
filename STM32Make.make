@@ -135,7 +135,7 @@ CXX_SOURCES = \
 
 # ASM sources
 ASM_SOURCES =  \
-startup_stm32g431xx.s
+startup_stm32g491xx.s
 
 
 #######################################
@@ -205,13 +205,13 @@ AS_DEFS =
 
 # C defines
 C_DEFS =  \
--DSTM32G431xx \
+-DSTM32G491xx \
 -DUSE_HAL_DRIVER
 
 
 # CXX defines
 CXX_DEFS =  \
--DSTM32G431xx \
+-DSTM32G491xx \
 -DUSE_HAL_DRIVER
 
 
@@ -259,7 +259,7 @@ CXXFLAGS += $(ASSEMBLER_LIST_OUTPUT_FLAG)
 # LDFLAGS
 #######################################
 # link script
-LDSCRIPT = STM32G431XX_FLASH.ld
+LDSCRIPT = STM32G491XX_FLASH.ld
 
 # libraries
 LIBS = -lc -lm -lnosys 

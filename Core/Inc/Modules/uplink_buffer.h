@@ -11,52 +11,67 @@
 #include "main.h"
 #include "usbd_cdc_if.h"
 
-/**
- * @def MAX_QUEUE
- * @brief Максимальное количество пакетов в очереди \ref Uplink_USB_Stream
- * Должно быть степенью двойки.
- */
-#define MAX_QUEUE 8U
-
-/**
- * @def MAX_PACKET_SIZE
- * @brief Задает максимальный размер пакета данных в элементе \ref Uplink_Packet
- */
-#define MAX_PACKET_SIZE 500 /** Задает максимальный размер пакета данных в элементе \ref Uplink_Packet */
-
-#define SIZEOF_UPLINK_BUF MAX_PACKET_SIZE + HEADER_SIZE + CRC_SIZE
+#define SIZEOF_UPLINK_BUF USB_CDC_DATA_SIZE + HEADER_SIZE + CRC_SIZE
 
 _Static_assert(SIZEOF_UPLINK_BUF <= MAX_USB_PACKET_SIZE,
                "MAX_QUEUE must be power of two");
 
-_Static_assert((MAX_QUEUE & (MAX_QUEUE - 1U)) == 0U,
-               "MAX_QUEUE must be power of two");
-
 // _Static_assert(MAX_PACKET_SIZE >= ECG_BUF_SIZE / 2U,
-//                "Too large ECG_BUF_SIZE"); // TODO перепроверить и выяснить нужно ли
+//                "Too large ECG_BUF_SIZE"); //TODO перепроверить и выяснить нужно ли
 
 /**
  * @brief Структура пакета данных для отправки на ПК.
  * @details Содержит метаданные (тип данных, длина полезной нагрузки) и саму
  *          полезную нагрузку. Типы данных определяются перечислением
  *          @ref StreamDataType. Максимальный размер полезной нагрузки задаётся
- *          макросом @ref MAX_PACKET_SIZE.
+ *          макросом @ref USB_CDC_DATA_SIZE.
  * @note Все поля структуры должны быть корректно инициализированы перед
  *       передачей в @ref pushPacket.
  */
-typedef struct Uplink_Packet
+typedef struct Uplink_Packet1
 {
-    StreamDataType dataType;       /**< Тип данных в пакете */
-    uint16_t length;               /**< Длина полезной нагрузки в байтах. */
-    uint8_t data[MAX_PACKET_SIZE]; /**< Массив полезной нагрузки. */
+    StreamDataType dataType;         /**< Тип данных в пакете */
+    uint16_t length;                 /**< Длина полезной нагрузки в байтах. */
+    uint8_t data[USB_CDC_DATA_SIZE]; /**< Массив полезной нагрузки. */
+    uint8_t CRC8;
+} Uplink_Packet1;
+
+typedef union Uplink_Packet
+{
+    struct __attribute__((packed)) fields
+    {
+        uint8_t header;
+        uint8_t dataType;
+        uint8_t lenMSB;
+        uint8_t lenLSB;
+        uint8_t payload[USB_CDC_DATA_SIZE];
+        uint8_t crc;
+    } fields;
+    uint8_t raw[HEADER_SIZE + USB_CDC_DATA_SIZE + CRC_SIZE];
 } Uplink_Packet;
+
+#define EXT_ADC1_QUEUE_SIZE 16
+#define EXT_ADC2_QUEUE_SIZE 16
+#define INT_ADC_QUEUE_SIZE 2
+
+_Static_assert((EXT_ADC1_QUEUE_SIZE & (EXT_ADC1_QUEUE_SIZE - 1U)) == 0U,
+               "EXT_ADC1_QUEUE_SIZE must be power of two");
+_Static_assert((EXT_ADC2_QUEUE_SIZE & (EXT_ADC2_QUEUE_SIZE - 1U)) == 0U,
+               "EXT_ADC2_QUEUE_SIZE must be power of two");
+_Static_assert((INT_ADC_QUEUE_SIZE & (INT_ADC_QUEUE_SIZE - 1U)) == 0U,
+               "INT_ADC_QUEUE_SIZE must be power of two");
+
+extern Uplink_Packet EXT_ADC1_Queue[EXT_ADC1_QUEUE_SIZE];
+extern Uplink_Packet EXT_ADC2_Queue[EXT_ADC2_QUEUE_SIZE];
+extern Uplink_Packet INT_ADC_Queue[INT_ADC_QUEUE_SIZE];
 
 /** @brief Структура очереди пакетов для передачи по USB. */
 typedef struct Uplink_USB_Stream
 {
-    Uplink_Packet packetQueue[MAX_QUEUE]; /**< Массив пакетов данных */
-    volatile uint8_t queueHead;            /**< Индекс записи (следующая свободная ячейка) */
-    volatile uint8_t queueTail;            /**< Индекс чтения (следующий байт для отправки) */
+    Uplink_Packet *packetQueue; /**< Указатель на массив пакетов */
+    const uint8_t queueSize;    /**< Максимальное кол-во пакетов */
+    volatile uint8_t queueHead;
+    volatile uint8_t queueTail;
 } Uplink_USB_Stream;
 
 /**

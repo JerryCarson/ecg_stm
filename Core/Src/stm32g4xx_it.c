@@ -24,6 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "uplink_buffer.h"
 #include "adc_handler.h"
+#include "main.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -61,11 +62,7 @@ extern PCD_HandleTypeDef hpcd_USB_FS;
 extern DMA_HandleTypeDef hdma_adc1;
 extern DMA_HandleTypeDef hdma_dac1_ch1;
 extern DMA_HandleTypeDef hdma_spi1_rx;
-extern DMA_HandleTypeDef hdma_spi1_tx;
 extern DMA_HandleTypeDef hdma_spi2_rx;
-extern DMA_HandleTypeDef hdma_spi2_tx;
-extern DMA_HandleTypeDef hdma_spi3_rx;
-extern DMA_HandleTypeDef hdma_spi3_tx;
 /* USER CODE BEGIN EV */
 
 /* USER CODE END EV */
@@ -82,9 +79,9 @@ void NMI_Handler(void)
 
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
-    while (1)
-    {
-    }
+  while (1)
+  {
+  }
   /* USER CODE END NonMaskableInt_IRQn 1 */
 }
 
@@ -209,55 +206,6 @@ void SysTick_Handler(void)
 /******************************************************************************/
 
 /**
-  * @brief This function handles EXTI line0 interrupt.
-  */
-void EXTI0_IRQHandler(void)
-{
-  /* USER CODE BEGIN EXTI0_IRQn 0 */
-    if ((EXTI->PR1 & EXTI_PR1_PIF0) != 0U) // TODO спросить и сделать нормально
-    {
-        EXTI->PR1 = EXTI_PR1_PIF0;
-        if ((HAL_GPIO_ReadPin(LO_M_GPIO_Port, LO_M_Pin) == 0U) && (HAL_GPIO_ReadPin(LO_P_GPIO_Port, LO_P_Pin) == 0U))
-        {
-            Latches.LO_DISRUPTED = (bool)true;
-        }
-        else
-        {
-            Latches.LO_DISRUPTED = (bool)false;
-        }
-    }
-  /* USER CODE END EXTI0_IRQn 0 */
-  /* USER CODE BEGIN EXTI0_IRQn 1 */
-
-  /* USER CODE END EXTI0_IRQn 1 */
-}
-
-/**
-  * @brief This function handles EXTI line1 interrupt.
-  */
-void EXTI1_IRQHandler(void)
-{
-  /* USER CODE BEGIN EXTI1_IRQn 0 */
-    if ((EXTI->PR1 & EXTI_PR1_PIF1) != 0U)
-    {
-        EXTI->PR1 = EXTI_PR1_PIF1;
-        if ((HAL_GPIO_ReadPin(LO_M_GPIO_Port, LO_M_Pin) == 0U) && (HAL_GPIO_ReadPin(LO_P_GPIO_Port, LO_P_Pin) == 0U))
-        {
-            //TODO тут наверняка вместо && нужен ||
-            Latches.LO_DISRUPTED = (bool)true;
-        }
-        else
-        {
-            Latches.LO_DISRUPTED = (bool)false;
-        }
-    }
-  /* USER CODE END EXTI1_IRQn 0 */
-  /* USER CODE BEGIN EXTI1_IRQn 1 */
-
-  /* USER CODE END EXTI1_IRQn 1 */
-}
-
-/**
   * @brief This function handles DMA1 channel1 global interrupt.
   */
 void DMA1_Channel1_IRQHandler(void)
@@ -277,8 +225,35 @@ void DMA1_Channel1_IRQHandler(void)
 void DMA1_Channel2_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA1_Channel2_IRQn 0 */
-    adc_dma_isr(&adc1_ctx);
+  // 1. Читаем регистр статуса прерываний (ISR) один раз
+  adc_context *ctx = &adc1_ctx;
+  uint32_t dma_isr = ctx->dma_ctx.dma->ISR;
 
+  // 2. Маска для Канала 2: Half Transfer, Transfer Complete, Transfer Error
+  const uint32_t CH_MASK = ctx->dma_ctx.RX_half_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_err;
+
+  // 3. Проверяем, есть ли вообще прерывания от Канала 2
+  if (dma_isr & CH_MASK)
+  {
+    ctx->dma_ctx.dma->IFCR = CH_MASK;
+
+    if (dma_isr & ctx->dma_ctx.RX_half_transfer_cplt)
+    {
+      ctx->flags.ht_ready = true;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_cplt)
+    {
+      ctx->flags.tc_ready = true;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_err)
+    {
+      ctx->errs.DMA_Transfer_error++;
+    }
+  }
   /* USER CODE END DMA1_Channel2_IRQn 0 */
   /* USER CODE BEGIN DMA1_Channel2_IRQn 1 */
 
@@ -332,25 +307,18 @@ void USB_LP_IRQHandler(void)
 void EXTI15_10_IRQHandler(void)
 {
   /* USER CODE BEGIN EXTI15_10_IRQn 0 */
-    if ((EXTI->PR1 & EXTI_PR1_PIF15) != 0U) // Для ADCII
+  if ((EXTI->PR1 & (EXTI_PR1_PIF13 | EXTI_PR1_PIF14)) != 0U)
+  {
+    EXTI->PR1 = EXTI_PR1_PIF13 | EXTI_PR1_PIF14;
+    if ((HAL_GPIO_ReadPin(LO_M_GPIO_Port, LO_M_Pin) == 0U) && (HAL_GPIO_ReadPin(LO_P_GPIO_Port, LO_P_Pin) == 0U))
     {
-        EXTI->PR1 = EXTI_PR1_PIF15;
-        // __DSB();
-        if ((!Latches.EXTERNAL_ADC_II_IsLocked))
-        {
-            ADC_DRDY_ISR(&adc2_ctx);
-        }
+      Latches.LO_DISRUPTED = (bool)true;
     }
-
-    if ((EXTI->PR1 & EXTI_PR1_PIF10) != 0U) // Для ADC I
+    else
     {
-        EXTI->PR1 = EXTI_PR1_PIF10;
-        // __DSB();
-        if ((!Latches.EXTERNAL_ADC_I_IsLocked))
-        {
-            ADC_DRDY_ISR(&adc1_ctx);
-        }
+      Latches.LO_DISRUPTED = (bool)false;
     }
+  }
   /* USER CODE END EXTI15_10_IRQn 0 */
   /* USER CODE BEGIN EXTI15_10_IRQn 1 */
 
@@ -363,41 +331,41 @@ void EXTI15_10_IRQHandler(void)
 void DMA2_Channel1_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA2_Channel1_IRQn 0 */
+  // TODO Заполнить
+  //  1. Читаем статус DMA2
+  adc_context *ctx = &adc2_ctx;
+  uint32_t dma_isr = ctx->dma_ctx.dma->ISR;
 
-    adc_dma_isr(&adc2_ctx);
+  // 2. Маска для Канала 1
+  // const uint32_t CH1_MASK = DMA_ISR_HTIF1 | DMA_ISR_TCIF1 | DMA_ISR_TEIF1;
+  const uint32_t CH_MASK = ctx->dma_ctx.RX_half_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_err;
 
+  if (dma_isr & CH_MASK)
+  {
+    // 3. Сразу очищаем флаги Канала 1 в DMA2
+    ctx->dma_ctx.dma->IFCR = CH_MASK;
+
+    if (dma_isr & ctx->dma_ctx.RX_half_transfer_cplt)
+    {
+      ctx->flags.ht_ready = true;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_cplt)
+    {
+      ctx->flags.tc_ready = true;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_err)
+    {
+      ctx->errs.DMA_Transfer_error++;
+    }
+  }
   /* USER CODE END DMA2_Channel1_IRQn 0 */
   /* USER CODE BEGIN DMA2_Channel1_IRQn 1 */
 
   /* USER CODE END DMA2_Channel1_IRQn 1 */
-}
-
-/**
-  * @brief This function handles DMA2 channel3 global interrupt.
-  */
-void DMA2_Channel3_IRQHandler(void)
-{
-  /* USER CODE BEGIN DMA2_Channel3_IRQn 0 */
-
-  /* USER CODE END DMA2_Channel3_IRQn 0 */
-  HAL_DMA_IRQHandler(&hdma_spi3_rx);
-  /* USER CODE BEGIN DMA2_Channel3_IRQn 1 */
-
-  /* USER CODE END DMA2_Channel3_IRQn 1 */
-}
-
-/**
-  * @brief This function handles DMA2 channel4 global interrupt.
-  */
-void DMA2_Channel4_IRQHandler(void)
-{
-  /* USER CODE BEGIN DMA2_Channel4_IRQn 0 */
-
-  /* USER CODE END DMA2_Channel4_IRQn 0 */
-  HAL_DMA_IRQHandler(&hdma_spi3_tx);
-  /* USER CODE BEGIN DMA2_Channel4_IRQn 1 */
-
-  /* USER CODE END DMA2_Channel4_IRQn 1 */
 }
 
 /* USER CODE BEGIN 1 */

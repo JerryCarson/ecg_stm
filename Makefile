@@ -87,7 +87,7 @@ Drivers/STM32G4xx_HAL_Driver/Src/stm32g4xx_hal_crc_ex.c
 
 # ASM sources
 ASM_SOURCES =  \
-startup_stm32g431xx.s
+startup_stm32g491xx.s
 
 # ASMM sources
 ASMM_SOURCES = 
@@ -136,7 +136,7 @@ AS_DEFS =
 # C defines
 C_DEFS =  \
 -DUSE_HAL_DRIVER \
--DSTM32G431xx
+-DSTM32G491xx
 
 
 # AS includes
@@ -176,7 +176,7 @@ CFLAGS += -MMD -MP -MF"$(@:%.o=%.d)"
 # LDFLAGS
 #######################################
 # link script
-LDSCRIPT = STM32G431XX_FLASH.ld
+LDSCRIPT = STM32G491XX_FLASH.ld
 
 # libraries
 LIBS = -lc -lm -lnosys 

@@ -18,8 +18,8 @@ const CommandEntry cmd_table[] = {
     {TEST_SEND_SPI_DATA, test_send_spi_data},
     {EXT_ADC_TM_REQUEST, ext_adc_TM_request},
     {CONFIG_EXT_ADC_I, config_ext_adc_I},
-    {CONFIG_EXT_ADC_II, config_ext_adc_II}
-};
+    {CONFIG_EXT_ADC_II, config_ext_adc_II},
+    {FRAME_RESET, ADC_FrameReset_3Wire}};
 
 #define CONF_REGS_AMOUNT 13
 #define FIRST_CONF_REG_ADDR 0x03U
@@ -28,92 +28,224 @@ uint8_t ext_adc_configs[CONF_REGS_AMOUNT] = {0};
 static void disable_IRQs(adc_context *ctx)
 {
     NVIC_DisableIRQ(ctx->drdy_irq);
-    NVIC_DisableIRQ(ctx->rx_irq);
 }
 
 static void enable_IRQs(adc_context *ctx)
 {
     NVIC_EnableIRQ(ctx->drdy_irq);
-    NVIC_EnableIRQ(ctx->rx_irq);
 }
 
-/**
- * @private
- * @brief Запрос байта из регистра АЦП через SPI.
- * @param[in] ctx  Контекст DMA-обмена.
- * @param[in] reg  Адрес регистра (0x0..0xF).
- * @retval uint8_t Значение прочитанного регистра.
- * @note Использует синхронный SPI-DMA обмен. Блокирует поток до завершения.
- */
-static uint8_t request_ADC_reg_data(adc_context *ctx, uint8_t reg)
+void ADC_FrameReset_3Wire(void)
 {
-    uint8_t SPI_Request_loc[2] = {(0x40U + reg), 0x00U};
-    uint8_t SPI_Answer_loc[2] = {0U, 0U};
-    SPI_DMA_TX_RX_byte_array(ctx, SPI_Request_loc, SPI_Answer_loc, 2, false);
-    __DSB();
-    __ISB();
-    for (size_t j = 0U; j < 200U; j++)
+    ADC_DMA_Stop(&adc1_ctx);
+    ADC_SendFrameReset_3Wire(&adc1_ctx);
+    ADC_DMA_Restart(&adc1_ctx);
+}
+
+static uint8_t ADC_ReadRegisterBlocking(adc_context *ctx, uint8_t reg_addr)
+{
+    uint8_t reg_value = 0;
+
+    while (ctx->spi->SR & SPI_SR_BSY)
+        ;
+    // 1. Приостанавливаем DMA, чтобы избежать конфликта за регистр DR [5, 6]
+    // ctx->dma_ctx.rx_channel->CCR &= ~DMA_CCR_EN; // Отключаем TX
+    // ctx->dma_ctx.tx_channel->CCR &= ~DMA_CCR_EN; // Отключаем RX
+
+    // 2. Очищаем мусор из FIFO SPI [7]
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    // // 3. Ждем готовности АЦП (спад DRDY на PA0) [8]
+    // while (GPIOA->IDR & GPIO_IDR_ID0)
+    //     ; // Ждем HIGH (если вдруг еще не поднялся)
+    // while (!(GPIOA->IDR & GPIO_IDR_ID0))
+    //     ; // Ждем спада в LOW
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = 0x00;
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = (0x40 | (reg_addr & 0x0F));
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = 0x00;
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    // Ждем окончания транзакции [9]
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    while (ctx->spi->SR & SPI_SR_BSY)
+        ;
+
+    // Очищаем FIFO от пришедшего в ответ сэмпла (он нам не нужен)
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+
+    for (size_t i = 0; i < 20; i++)
     {
         __NOP();
     }
-    __DSB();
-    __ISB();
-    uint8_t SPI_Request1[2] = {0x00U, 0x00U};
-    uint8_t SPI_Answer1[2] = {0U, 0U};
-    SPI_DMA_TX_RX_byte_array(ctx, SPI_Request1, SPI_Answer1, 2, false);
-    __DSB();
-    return SPI_Answer1[0];
+    // 6. КАДР 2: Отправляем dummy-байты, чтобы "вытолкнуть" данные из АЦП [10]
+    // *(__IO uint16_t *)&ctx->spi->DR = 0x0000;
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = 0x00;
+
+    while (!(ctx->spi->SR & SPI_SR_RXNE))
+        ;
+
+    uint8_t rx_data = *(__IO uint8_t *)&ctx->spi->DR;
+    reg_value = (uint8_t)(rx_data & 0xFF);
+
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = 0x00;
+
+    while (!(ctx->spi->SR & SPI_SR_RXNE))
+        ;
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+    // for (size_t i = 0; i < 20; i++)
+    // {
+    //     __NOP();
+    // }
+    while (!(ctx->spi->SR & SPI_SR_TXE))
+        ;
+    *(__IO uint8_t *)&ctx->spi->DR = 0x00;
+
+    while (!(ctx->spi->SR & SPI_SR_RXNE))
+        ;
+
+    while (ctx->spi->SR & SPI_SR_RXNE)
+    {
+        (void)ctx->spi->DR;
+    }
+    // rx_data = *(__IO uint8_t *)&ctx->spi->DR;
+    // reg_value = (uint8_t)(rx_data & 0xFF);
+
+    // 8. Возвращаем систему в автоматический режим
+    // ctx->dma_ctx.rx_channel->CCR |= DMA_CCR_EN;
+    // ctx->dma_ctx.tx_channel->CCR |= DMA_CCR_EN;
+
+    return reg_value;
 }
 
 void config_ext_adc_I()
 {
-    disable_IRQs(&adc1_ctx);
-    adc1_ctx.rx->CCR &= ~DMA_CCR_EN;
+    adc_context *ctx = &adc1_ctx;
+    ADC_DMA_Stop(ctx);
+    ADC_SendFrameReset_3Wire(ctx);
     for (size_t i = 0; i < CONF_REGS_AMOUNT; i++)
     {
         if (ext_adc_configs[i] != 0xFF)
         {
-            ADC_set_reg(&adc1_ctx, i + FIRST_CONF_REG_ADDR, ext_adc_configs[i]);
+            ADC_SendCommand(ctx, i + FIRST_CONF_REG_ADDR, ext_adc_configs[i]);
         }
     }
-    enable_IRQs(&adc1_ctx);
+
+    ADC_DMA_Restart(ctx);
 }
 
-void config_ext_adc_II()
+void config_ext_adc_II() // TODO дописать как в I
 {
-    disable_IRQs(&adc2_ctx);
-    adc2_ctx.tx->CCR &= ~DMA_CCR_EN;
+    adc_context *ctx = &adc2_ctx;
+    ADC_DMA_Stop(ctx);
+    ADC_SendFrameReset_3Wire(ctx);
     for (size_t i = 0; i < CONF_REGS_AMOUNT; i++)
     {
         if (ext_adc_configs[i] != 0xFF)
         {
-            ADC_set_reg(&adc2_ctx, i + FIRST_CONF_REG_ADDR, ext_adc_configs[i]);
+            ADC_SendCommand(ctx, i + FIRST_CONF_REG_ADDR, ext_adc_configs[i]);
         }
     }
-    enable_IRQs(&adc2_ctx);
+
+    ADC_DMA_Restart(ctx);
 }
 
 void ext_adc_TM_request(void)
 {
-    disable_IRQs(&adc1_ctx);
-    disable_IRQs(&adc2_ctx);
-    // const uint8_t regs_count = 9;
-    for (uint8_t i = 3U; i < ADC_TM_REGS; i++)
+    ADC_DMA_Stop(&adc1_ctx);
+    ADC_SendFrameReset_3Wire(&adc1_ctx);
+
+    Uplink_Packet pkt = create_packet(DATA_TM_I_ADC, (uint16_t)ADC_TM_REGS);
+    CRC->CR |= CRC_CR_RESET;
+    while ((CRC->CR & CRC_CR_RESET) != 0U)
     {
-        adc_telemetry.adc1_reg_data[i] = request_ADC_reg_data(&adc1_ctx, i);
-        adc_telemetry.adc2_reg_data[i] = request_ADC_reg_data(&adc2_ctx, i);
+    };
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt.raw[0];
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt.raw[1];
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt.raw[2];
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt.raw[3];
+    for (uint8_t i = 0U; i < ADC_TM_REGS; i++)
+    {
+        adc_telemetry.adc1_reg_data[i] = ADC_ReadRegisterBlocking(&adc1_ctx, i);
+        *(__IO uint8_t *)&CRC->DR = adc_telemetry.adc1_reg_data[i];
+        pkt.fields.payload[i] = adc_telemetry.adc1_reg_data[i];
+        // adc_telemetry.adc2_reg_data[i] = ADC_ReadRegisterBlocking(&adc2_ctx, i); //TODO вернуть
     }
-    __DSB();
-    Uplink_Packet packet = create_packet(DATA_TM_I_ADC, (uint16_t)ADC_TM_REGS);
-    (void)memcpy(&packet.data, adc_telemetry.adc1_reg_data, ADC_TM_REGS);
-    pushPacket(&EXT_ADC1_Stream, &packet);
+    pkt.raw[HEADER_SIZE+ADC_TM_REGS] = (uint8_t)CRC->DR;
+    // (void)memcpy(&pkt.data, adc_telemetry.adc1_reg_data, ADC_TM_REGS);
+    pushPacket(&EXT_ADC1_Stream, &pkt);
 
-    packet = create_packet(DATA_TM_II_ADC, (uint16_t)ADC_TM_REGS);
-    (void)memcpy(&packet.data, adc_telemetry.adc2_reg_data, ADC_TM_REGS);
-    pushPacket(&EXT_ADC2_Stream, &packet);
+    ADC_DMA_Restart(&adc1_ctx);
 
-    enable_IRQs(&adc1_ctx);
-    enable_IRQs(&adc2_ctx);
+    //=================================================================================================
+    ADC_DMA_Stop(&adc2_ctx);
+    ADC_SendFrameReset_3Wire(&adc2_ctx);
+
+    Uplink_Packet pkt1 = create_packet(DATA_TM_II_ADC, (uint16_t)ADC_TM_REGS);
+    CRC->CR |= CRC_CR_RESET;
+    while ((CRC->CR & CRC_CR_RESET) != 0U)
+    {
+    };
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt1.raw[0];
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt1.raw[1];
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt1.raw[2];
+    *(__IO uint8_t *)&CRC->DR = (uint8_t)pkt1.raw[3];
+    for (uint8_t i = 0U; i < ADC_TM_REGS; i++)
+    {
+        adc_telemetry.adc2_reg_data[i] = ADC_ReadRegisterBlocking(&adc2_ctx, i);
+        *(__IO uint8_t *)&CRC->DR = adc_telemetry.adc2_reg_data[i];
+        pkt1.fields.payload[i] = adc_telemetry.adc2_reg_data[i];
+        // adc_telemetry.adc2_reg_data[i] = ADC_ReadRegisterBlocking(&adc2_ctx, i); //TODO вернуть
+    }
+    pkt1.raw[HEADER_SIZE + ADC_TM_REGS] = (uint8_t)CRC->DR;
+    // (void)memcpy(&pkt1.data, adc_telemetry.adc1_reg_data, ADC_TM_REGS);
+    pushPacket(&EXT_ADC2_Stream, &pkt1);
+
+    ADC_DMA_Restart(&adc2_ctx);
+
+    usb_ready = true;
+
+    // packet = create_packet(DATA_TM_II_ADC, (uint16_t)ADC_TM_REGS);
+    // (void)memcpy(&packet.data, adc_telemetry.adc2_reg_data, ADC_TM_REGS);
+    // pushPacket(&EXT_ADC2_Stream, &packet);
 }
 
 void reset_latches(void)
@@ -198,11 +330,10 @@ void disignore_LO_disrupt(void)
 
 void test_send_spi_data(void)
 {
-    const uint8_t SPI_Request_loc[3] = {0xAAU, 0xBBU, 0xCCU};
-    volatile uint8_t SPI_Answer_loc[3] = {0U, 0U, 0U};
+    // const uint8_t SPI_Request_loc[3] = {0xAAU, 0xBBU, 0xCCU};
+    // volatile uint8_t SPI_Answer_loc[3] = {0U, 0U, 0U};
 
-    adc_context *ctx = &adc2_ctx; // Example: using ADC1 context for this test
-    SPI_DMA_TX_RX_byte_array(ctx, SPI_Request_loc, SPI_Answer_loc, 3, false);
+    // adc_context *ctx = &adc2_ctx; // Example: using ADC1 context for this test
 }
 
 void process_command(const uint8_t *payload, uint16_t len) //-V2506
@@ -216,7 +347,12 @@ void process_command(const uint8_t *payload, uint16_t len) //-V2506
     if ((cmd == CONFIG_EXT_ADC_I) && (len == CONF_REGS_AMOUNT + 1))
     {
         memmove(ext_adc_configs, &payload[1], CONF_REGS_AMOUNT);
-    }
+    } // TODO Дописать для ADC2
+
+    if ((cmd == CONFIG_EXT_ADC_II) && (len == CONF_REGS_AMOUNT + 1))
+    {
+        memmove(ext_adc_configs, &payload[1], CONF_REGS_AMOUNT);
+    } // TODO Дописать для ADC2
 
     for (uint32_t i = 0U; i < sizeof(cmd_table) / sizeof(*cmd_table); i++)
     {

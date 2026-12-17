@@ -61,30 +61,30 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
-#define LO_M_Pin GPIO_PIN_1
-#define LO_M_GPIO_Port GPIOF
-#define LO_M_EXTI_IRQn EXTI1_IRQn
-#define LO_P_Pin GPIO_PIN_0
-#define LO_P_GPIO_Port GPIOA
-#define LO_P_EXTI_IRQn EXTI0_IRQn
+#define LO_P_Pin GPIO_PIN_13
+#define LO_P_GPIO_Port GPIOC
+#define LO_P_EXTI_IRQn EXTI15_10_IRQn
+#define LO_M_Pin GPIO_PIN_14
+#define LO_M_GPIO_Port GPIOC
+#define LO_M_EXTI_IRQn EXTI15_10_IRQn
+#define SWITCH_A2_Pin GPIO_PIN_2
+#define SWITCH_A2_GPIO_Port GPIOA
+#define SWITCH_A3_Pin GPIO_PIN_3
+#define SWITCH_A3_GPIO_Port GPIOA
+#define CS_1_Pin GPIO_PIN_4
+#define CS_1_GPIO_Port GPIOC
+#define START_1_Pin GPIO_PIN_0
+#define START_1_GPIO_Port GPIOB
+#define DRDY_1_Pin GPIO_PIN_1
+#define DRDY_1_GPIO_Port GPIOB
 #define CS_2_Pin GPIO_PIN_6
 #define CS_2_GPIO_Port GPIOC
-#define RESET_2_Pin GPIO_PIN_8
-#define RESET_2_GPIO_Port GPIOA
-#define START_2_Pin GPIO_PIN_9
+#define START_2_Pin GPIO_PIN_8
 #define START_2_GPIO_Port GPIOA
-#define DRDY_2_Pin GPIO_PIN_15
+#define DRDY_2_Pin GPIO_PIN_9
 #define DRDY_2_GPIO_Port GPIOA
-#define DRDY_2_EXTI_IRQn EXTI15_10_IRQn
-#define DRDY_1_Pin GPIO_PIN_10
-#define DRDY_1_GPIO_Port GPIOC
-#define DRDY_1_EXTI_IRQn EXTI15_10_IRQn
-#define CS_1_Pin GPIO_PIN_11
-#define CS_1_GPIO_Port GPIOC
 #define CS_3_Pin GPIO_PIN_6
 #define CS_3_GPIO_Port GPIOB
-#define START_1_Pin GPIO_PIN_7
-#define START_1_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 
@@ -137,14 +137,28 @@ void Error_Handler(void);
 #define HEADER_SIZE 4U                                /**< Размер заголовка пакета: [SYNC][TYPE][LEN_H][LEN_L] [байт]. */
 #define CRC_SIZE 1U                                   /**< Размер контрольной суммы CRC-8 [байт]. */
 #define MIN_PACKET_SIZE (HEADER_SIZE + CRC_SIZE + 1U) /**< Минимальный валидный размер пакета [байт]. */
-#define MAX_USB_PACKET_SIZE 512                       // Bytes
 
-    extern uint8_t SPI_Request[];
-    extern uint8_t SPI_Answer[3];
+#define MAX_USB_PACKET_SIZE (512U)
+#define USB_CDC_DATA_SIZE (MAX_USB_PACKET_SIZE - HEADER_SIZE - CRC_SIZE)
+
+#define MULTIPLIER 2 // Во сколько раз увеличиваем буфер (например, в 4 раза)
+#define BUFSIZE ((USB_CDC_DATA_SIZE) * 2 * MULTIPLIER)
+#define HALF_BUFSIZE (BUFSIZE / 2)
+#define SAMPLES_PER_HALF (BUFSIZE / 2 / 3)
+
+    extern volatile uint8_t __ALIGNED(4) ADC1_rxbuf[BUFSIZE];
+    extern volatile uint8_t __ALIGNED(4) ADC1_txbuf[4];
+    extern volatile uint8_t __ALIGNED(4) ADC2_rxbuf[BUFSIZE];
+    extern volatile uint8_t __ALIGNED(4) ADC2_txbuf[4];
+
     extern ADC_Telemetry adc_telemetry;
 
     extern bool dac_running;
     extern bool adc_running;
+
+    extern volatile bool ht_ready;
+    extern volatile bool tc_ready;
+    extern volatile bool usb_ready;
 
 /* USER CODE END Private defines */
 

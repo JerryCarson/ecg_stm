@@ -66,6 +66,27 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+volatile uint8_t __ALIGNED(4) ADC1_rxbuf[BUFSIZE];
+volatile uint8_t __ALIGNED(4) ADC1_txbuf[4] = {0x00, 0x00, 0x00, 0x00};
+
+volatile uint8_t __ALIGNED(4) ADC2_rxbuf[BUFSIZE];
+volatile uint8_t __ALIGNED(4) ADC2_txbuf[4] = {0x00, 0x00, 0x00, 0x00};
+
+// __attribute__((aligned(512))) uint32_t ram_vectors[118];
+
+// void reloc_vec(void)
+// {
+//   uint32_t *flash_vecs = (uint32_t *)SCB->VTOR;
+//   for (size_t i = 0; i < 118; i++)
+//   {
+//     ram_vectors[i] = flash_vecs[i];
+//   }
+//   __disable_irq();
+//   SCB->VTOR = (uint32_t)ram_vectors;
+//   __DSB();
+//   __ISB();
+//   __enable_irq();
+// }
 
 ADC_Telemetry adc_telemetry = {0};
 
@@ -78,11 +99,12 @@ static __ALIGNED(4) uint16_t ecg_buffer[ECG_BUF_SIZE];
 /** @brief Кольцевой буфер для потока данных с ПК */
 Downlink_USB_Stream usbStream;
 
-uint8_t SPI_Request[] = {0xAA, 0xBB, 0xCC};
-uint8_t SPI_Answer[3];
-
 bool dac_running;
 bool adc_running;
+
+volatile bool ht_ready = false;
+volatile bool tc_ready = false;
+volatile bool usb_ready = true;
 
 Peripheral_latch_set Latches;
 
@@ -129,25 +151,17 @@ int main(void)
   MX_SPI3_Init();
   /* USER CODE BEGIN 2 */
 
-  // reset_latches(&Latches);
-
-  // HAL_NVIC_DisableIRQ(DMA1_Channel3_IRQn); // SPI1 TX - not used
-  // HAL_NVIC_DisableIRQ(DMA2_Channel2_IRQn); // SPI2 TX - not used
-  // NVIC_DisableIRQ(DMA2_Channel2_IRQn);
-
-  ADC_Handler_Init();
   stop_all();
   HAL_Delay(100);
+
+  ADS127L11_HardwareSync_Init(&adc1_ctx);
+  ADS127L11_HardwareSync_Init(&adc2_ctx);
+  // ADS127L11_HardwareSync_Init(&adc2_ctx);
+
+  // ADC_setup(&adc1_ctx);
   // ADC_setup(&adc2_ctx);
-  // Latches.EXTERNAL_ADC_I_IsLocked = 0;
-  // Latches.EXTERNAL_ADC_II_IsLocked = 0;
-  // Latches.INTERNAL_ADC_IsLocked = 0;
-  // Latches.INTERNAL_DAC_IsLocked = 1;
 
-  ADC_setup(&adc1_ctx);
-  ADC_setup(&adc2_ctx);
-
-    /* Старт ADC1 (чтение сигнала ЭКГ по ивенту от TIM6) */
+  /* Старт ADC1 (чтение сигнала ЭКГ по ивенту от TIM6) */
   if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)(void *)ecg_buffer, ECG_BUF_SIZE) != HAL_OK)
   {
     Error_Handler();
@@ -162,8 +176,22 @@ int main(void)
     Error_Handler();
   }
 
+  // HAL_DACEx_SelfCalibrate(&hdac1, DAC1_CHANNEL_1);
+
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CYCCNT = 0;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
   dac_running = (bool)false;
   adc_running = (bool)false;
+
+  Latches.INTERNAL_DAC_IsLocked = false;
+
+  CRC->CR = (CRC->CR & ~CRC_CR_POLYSIZE_Msk) | CRC_CR_POLYSIZE_1;
+  CRC->POL = 0x07U;  // Polynomial
+  CRC->INIT = 0x00U; // Initial CRC value
+
+  // reloc_vec();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -171,13 +199,34 @@ int main(void)
   while (1)
   {
     parse_downlink_data(&usbStream);
-    DRDY_no_responce_timeout_handle(&adc1_ctx);
-    DRDY_no_responce_timeout_handle(&adc2_ctx);
-    processAdcBatches1(&adc1_ctx);
-    processAdcBatches(&adc2_ctx);
+
+    if (adc1_ctx.flags.ht_ready) // TODO переделать флаг в счетчик для распознания ошибок
+    {
+      adc1_ctx.flags.ht_ready = false;
+      // process_dma_chunk(&adc1_ctx, &ADC1_rxbuf[0], HALF_BUFSIZE);
+      process_dma_chunk(&adc1_ctx, &adc1_ctx.dma_ctx.rx_buffer[0], HALF_BUFSIZE);
+    }
+    if (adc1_ctx.flags.tc_ready)
+    {
+      adc1_ctx.flags.tc_ready = false;
+      process_dma_chunk(&adc1_ctx, &adc1_ctx.dma_ctx.rx_buffer[BUFSIZE / 2], HALF_BUFSIZE);
+    }
+
+    if (adc2_ctx.flags.ht_ready) // TODO переделать флаг в счетчик для распознания ошибок
+    {
+      adc2_ctx.flags.ht_ready = false;
+      // process_dma_chunk(&adc2_ctx, &ADC1_rxbuf[0], HALF_BUFSIZE);
+      process_dma_chunk(&adc2_ctx, &adc2_ctx.dma_ctx.rx_buffer[0], HALF_BUFSIZE);
+    }
+    if (adc2_ctx.flags.tc_ready)
+    {
+      adc2_ctx.flags.tc_ready = false;
+      process_dma_chunk(&adc2_ctx, &adc2_ctx.dma_ctx.rx_buffer[BUFSIZE / 2], HALF_BUFSIZE);
+    }
+
     stream_data_uplink(&EXT_ADC1_Stream);
     stream_data_uplink(&EXT_ADC2_Stream);
-    stream_data_uplink(&INT_ADC_Stream);
+    // stream_data_uplink(&INT_ADC_Stream);
     internal_DAC_EN_DIS_mgr();
     internal_ADC_EN_DIS_mgr();
     /* USER CODE END WHILE */
@@ -254,8 +303,8 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
 
     for (uint16_t i = 0; i < ECG_BUF_SIZE / 2U; i++)
     {
-      packet.data[i * 2U] = (uint8_t)(ecg_buffer[i] & 0xFFU);
-      packet.data[i * 2U + 1U] = (uint8_t)((ecg_buffer[i] >> 8U) & 0xFFU);
+      packet.fields.payload[i * 2U] = (uint8_t)(ecg_buffer[i] & 0xFFU);
+      packet.fields.payload[i * 2U + 1U] = (uint8_t)((ecg_buffer[i] >> 8U) & 0xFFU);
     }
 
     pushPacket(&INT_ADC_Stream, &packet);
@@ -278,8 +327,8 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 
     for (uint16_t i = 0U; i < ECG_BUF_SIZE / 2U; i++)
     {
-      packet.data[i * 2U] = (uint8_t)(ecg_buffer[i + ECG_BUF_SIZE / 2U] & 0xFFU);
-      packet.data[i * 2U + 1U] = (uint8_t)((ecg_buffer[i + ECG_BUF_SIZE / 2U] >> 8U) & 0xFFU);
+      packet.fields.payload[i * 2U] = (uint8_t)(ecg_buffer[i + ECG_BUF_SIZE / 2U] & 0xFFU);
+      packet.fields.payload[i * 2U + 1U] = (uint8_t)((ecg_buffer[i + ECG_BUF_SIZE / 2U] >> 8U) & 0xFFU);
     }
 
     pushPacket(&INT_ADC_Stream, &packet);

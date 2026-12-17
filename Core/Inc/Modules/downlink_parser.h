@@ -13,7 +13,6 @@
 
 #include "main.h"
 #include "string.h"
-// #include "uplink_buffer.h"
 
 #define PARSER_BUFFER_SIZE 512U /**< Размер кольцевого буфера входящего потока [байт]. @note Должен быть степенью двойки для маскирования индексов. */
 #define MAX_PAYLOAD 256U        /**< Максимальная полезная нагрузка пакета [байт]. */
@@ -60,10 +59,6 @@ RAMFUNC void parse_downlink_data(Downlink_USB_Stream *s);
  */
 static inline uint32_t stream_write(Downlink_USB_Stream *s, const uint8_t *data, uint32_t len)
 {
-    // ⚠️ Cache volatile reads ONCE at start
-    // uint16_t head = s->head;
-    // uint16_t tail = s->tail;
-    // TODO проверить работоспособность
     const uint32_t head = (uint32_t)__atomic_load_n(&(s->head), __ATOMIC_ACQUIRE);
     const uint32_t tail = (uint32_t)__atomic_load_n(&(s->tail), __ATOMIC_RELAXED);
 
@@ -98,11 +93,7 @@ static inline uint32_t stream_write(Downlink_USB_Stream *s, const uint8_t *data,
     (void)memcpy(&s->buffer[head], data, first);
     (void)memcpy(&s->buffer[0], data + first, len - first);
 
-    // __DMB();
-
     // Update head (this is the ONLY writer of head)
-    // s->head = (head + len) & (PARSER_BUFFER_SIZE - 1);
-    // TODO проверить работоспособность
     __atomic_store_n(&(s->head), ((head + len) & (PARSER_BUFFER_SIZE - 1U)), __ATOMIC_RELEASE); //-V2547 not a function
 
     return len;

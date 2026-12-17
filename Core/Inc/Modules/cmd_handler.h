@@ -37,6 +37,7 @@ typedef enum CommandID
     EXT_ADC_TM_REQUEST,   /**< Прочитать регистры обоих внешних ADC. Данные отправляются в @ref adc_telemetry */
     CONFIG_EXT_ADC_I,
     CONFIG_EXT_ADC_II,
+    FRAME_RESET
 } CommandID;
 
 /**
@@ -98,6 +99,8 @@ void test_send_spi_data(void);
 void config_ext_adc_I(void);
 
 void config_ext_adc_II(void);
+
+void ADC_FrameReset_3Wire(void);
 
 /** @brief Обработчик команд от ПК. Ищет полученный от ПК id команды и исполняет команду
  * с таким id если он будет найден.

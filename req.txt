@@ -1,0 +1,114 @@
+Перед тем как я начну тестировать union проанализируй мой код и скажи есть ли в нем какие-либо ошибки по типу неверных размеров массивов из-за которых данные теряются или указатель выходит за границы и записывает в пакет на передачу мусорные данные. Просто на ПК я строю графики по данным с ADC и я вижу какие-то аномальные пики в синусе который я подаю на ADC с генератора сигналов.
+Вот код:
+#define MAX_USB_PACKET_SIZE (512U)
+#define USB_CDC_DATA_SIZE MAX_USB_PACKET_SIZE - HEADER_SIZE - CRC_SIZE -3
+
+#define MULTIPLIER 2 
+#define BUFSIZE ((USB_CDC_DATA_SIZE) * 2 * MULTIPLIER)
+#define HALF_BUFSIZE (BUFSIZE / 2)
+
+typedef struct Uplink_Packet
+{
+    StreamDataType dataType;       
+    uint16_t length;               
+    uint8_t data[USB_CDC_DATA_SIZE]; 
+    uint8_t CRC8;
+} Uplink_Packet;
+
+typedef struct Uplink_USB_Stream {
+    Uplink_Packet *packetQueue; 
+    const uint8_t queueSize;    
+    volatile uint8_t queueHead;
+    volatile uint8_t queueTail;
+} Uplink_USB_Stream;
+
+if (adc1_ctx.flags.ht_ready)
+{
+  adc1_ctx.flags.ht_ready = false;
+  process_dma_chunk(&adc1_ctx, &adc1_ctx.dma_ctx.rx_buffer[0], HALF_BUFSIZE);
+}
+if (adc1_ctx.flags.tc_ready)
+{
+  adc1_ctx.flags.tc_ready = false;
+  process_dma_chunk(&adc1_ctx, &adc1_ctx.dma_ctx.rx_buffer[BUFSIZE / 2], HALF_BUFSIZE);
+}
+
+RAMFUNC FORCE_INLINE void process_dma_chunk(adc_context *ctx, uint8_t *src, uint32_t bytes_count)
+{
+   Uplink_USB_Stream *stream = ctx->uplink_stream;
+   uint32_t offset = 0;
+   uint8_t head = stream->queueHead;
+   while (offset < bytes_count)
+   {
+      uint32_t chunk_size = bytes_count - offset;
+      if (chunk_size > USB_CDC_DATA_SIZE)
+      {
+         chunk_size = USB_CDC_DATA_SIZE;
+      }
+      uint8_t next = (uint8_t)((head + 1U) & (stream->queueSize - 1U));
+      if (next == __atomic_load_n(&stream->queueTail, __ATOMIC_ACQUIRE))
+      {
+         ctx->errs.USB_Queue_full++;
+         break;
+      }
+      Uplink_Packet *pkt = &(stream->packetQueue[head]);
+      pkt->dataType = ctx->data_type;
+      pkt->length = (uint16_t)(chunk_size);
+      CRC->CR |= CRC_CR_RESET;
+      while ((CRC->CR & CRC_CR_RESET) != 0U)
+      {
+      };
+      *(__IO uint8_t *)&CRC->DR = (uint8_t)CMD_HEADER;
+      *(__IO uint8_t *)&CRC->DR = (uint8_t)(pkt->dataType);
+      *(__IO uint8_t *)&CRC->DR = (uint8_t)((pkt->length) >> 8U);
+      *(__IO uint8_t *)&CRC->DR = (uint8_t)((pkt->length) & 0xFFU);
+      for (uint32_t i = 0; i < chunk_size; i++)
+      {
+         uint8_t byte = src[offset + i];
+         pkt->data[i] = byte;
+         *(__IO uint8_t *)&CRC->DR = byte; 
+      }
+      pkt->CRC8 = (uint8_t)CRC->DR;
+      __atomic_store_n(&stream->queueHead, next, __ATOMIC_RELEASE);
+      head = next;
+      offset += chunk_size;
+   }
+}
+
+RAMFUNC void stream_data_uplink(Uplink_USB_Stream *stream)
+{
+    Uplink_Packet *pkt = peekPacket(stream);
+    __DMB();
+
+    if ((pkt != NULL) && usb_ready)
+    {
+        if (pkt->length > USB_CDC_DATA_SIZE)
+        {
+            ++errors_mps;
+            consumePacket(stream);
+            return;
+        }
+        usb_ready = false;
+        static uint8_t buf[USB_CDC_DATA_SIZE + HEADER_SIZE + CRC_SIZE];
+        buf[0] = (uint8_t)CMD_HEADER;
+        buf[1] = (uint8_t)(pkt->dataType);
+        buf[2] = (uint8_t)((pkt->length) >> 8U);
+        buf[3] = (uint8_t)((pkt->length) & 0xFFU);
+        for (size_t i = 0U; i < pkt->length; i++)
+        {
+            buf[HEADER_SIZE + i] = pkt->data[i];
+        }
+        
+        buf[HEADER_SIZE + pkt->length] = pkt->CRC8;
+
+        if (CDC_Transmit_FS(buf, (uint16_t)(pkt->length + HEADER_SIZE + CRC_SIZE)) == USBD_OK)
+        {
+            consumePacket(stream);
+        }
+        else
+        {
+            usb_ready = true;
+            ++CDC_TX_errors;
+        }
+    }
+}

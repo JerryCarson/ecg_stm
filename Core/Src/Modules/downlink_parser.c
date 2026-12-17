@@ -1,12 +1,10 @@
 #include "downlink_parser.h"
 #include "cmd_handler.h"
-// #include "uplink_buffer.h"
 
 static inline uint32_t stream_available(Downlink_USB_Stream *s) //-V2506
 {
     const uint32_t head = (uint32_t)__atomic_load_n(&(s->head), __ATOMIC_ACQUIRE);
     const uint32_t tail = (uint32_t)__atomic_load_n(&(s->tail), __ATOMIC_RELAXED);
-    // __ISB();
     if (head >= tail)
     {
         return head - tail;
@@ -17,10 +15,8 @@ static inline uint32_t stream_available(Downlink_USB_Stream *s) //-V2506
 
 static inline uint8_t stream_peek(Downlink_USB_Stream *s, uint32_t offset)
 {
-    // __DMB();
     const uint32_t idx = (s->tail + offset) & (PARSER_BUFFER_SIZE - 1U); // TODO проверить работоспособность
     return s->buffer[idx];
-    // return s->buffer[(s->tail + offset) & (PARSER_BUFFER_SIZE - 1U)];
 }
 
 static inline void stream_consume(Downlink_USB_Stream *s, uint32_t count)
@@ -51,9 +47,6 @@ RAMFUNC void parse_downlink_data(Downlink_USB_Stream *s) //-V2506
             continue;
         }
 
-        // uint8_t cmd = stream_peek(s, 2);
-
-        // uint16_t len = (uint16_t)((uint16_t)(stream_peek(s, 2U) << 8U) | stream_peek(s, 3U));
         uint16_t len = (uint16_t)(((uint16_t)stream_peek(s, 2U) << 8U) | (uint16_t)stream_peek(s, 3U));
 
         if ((len == 0U) || (len > MAX_PAYLOAD))
@@ -75,11 +68,7 @@ RAMFUNC void parse_downlink_data(Downlink_USB_Stream *s) //-V2506
         /* 2. Configure CRC-8 parameters (adjust to your protocol spec) */
         CRC->POL = 0x07U;  // Polynomial
         CRC->INIT = 0x00U; // Initial CRC value
-        // CRC->XOR = 0x00; // Final XOR (CMSIS names it XORDATA, not XOR)
-
         CRC->CR |= CRC_CR_RESET;
-        // __DSB(); //TODO проверить работоспособность
-        // __ISB();
 
         // 2. Wait for hardware to clear the reset bit (safe practice)
         while ((CRC->CR & CRC_CR_RESET) != 0U)

@@ -46,10 +46,15 @@ out/
 *~
 *.swp
 *.tmp
+*.bak
+*.orig
+*.rej
 
-# macOS
+# OS junk
 
 .DS_Store
+Thumbs.db
+desktop.ini
 
 # VSCode
 
@@ -68,21 +73,23 @@ cmake-build-*/
 .cproject
 .settings/
 
-# OpenOCD temp files
-
-*.cfg.bak
-
-# Python virtual environments
+# Python
 
 venv/
-.env/
+.venv/
+.env
+__pycache__/
+*.py[cod]
 
-# CMake (if experiments are done)
+# CMake in-source artifacts (CMakePresets builds into build/)
 
-# CMakeFiles/
-# CMakeCache.txt
-# cmake_install.cmake
-# Makefile.cmake
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+build.ninja
+.ninja_deps
+.ninja_log
 
 ###################################
 
@@ -95,7 +102,7 @@ venv/
 !*.ld
 !startup*.s
 
-docs/
+# Project docs (anchored so vendor docs like Drivers/CMSIS/docs are not hidden)
+/docs/
 
 .stm32env
-.PVS-Studio/lastMonitoring.zip
