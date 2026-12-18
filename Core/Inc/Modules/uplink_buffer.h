@@ -11,7 +11,7 @@
 #include "main.h"
 #include "usbd_cdc_if.h"
 
-#define SIZEOF_UPLINK_BUF USB_CDC_DATA_SIZE + HEADER_SIZE + CRC_SIZE
+#define SIZEOF_UPLINK_BUF (USB_CDC_DATA_SIZE + HEADER_SIZE + CRC_SIZE)
 
 _Static_assert(SIZEOF_UPLINK_BUF <= MAX_USB_PACKET_SIZE,
                "MAX_QUEUE must be power of two");

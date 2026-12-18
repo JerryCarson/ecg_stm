@@ -128,7 +128,7 @@ RAMFUNC FORCE_INLINE void process_dma_chunk(adc_context *ctx, uint8_t *src, uint
 
    while (offset < bytes_count)
    {
-      // Вычисляем размер текущего подпакета (обычно 507, либо остаток, если данные не кратны)
+      // Вычисляем размер текущего подпакета (обычно USB_CDC_DATA_SIZE, либо остаток, если данные не кратны)
       uint32_t chunk_size = bytes_count - offset;
       if (chunk_size > USB_CDC_DATA_SIZE)
       {

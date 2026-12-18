@@ -46,7 +46,7 @@ def parse_packets(raw: bytes):
             continue
         t = raw[i + 1]
         ln = (raw[i + 2] << 8) | raw[i + 3]
-        if t not in (1, 2, 3, 6, 7) or ln > 507:
+        if t not in (1, 2, 3, 6, 7) or ln > 1014:
             i += 1
             continue
         if i + 5 + ln > len(raw):

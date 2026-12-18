@@ -140,8 +140,14 @@ void Error_Handler(void);
 #define CRC_SIZE 1U                                   /**< Размер контрольной суммы CRC-8 [байт]. */
 #define MIN_PACKET_SIZE (HEADER_SIZE + CRC_SIZE + 1U) /**< Минимальный валидный размер пакета [байт]. */
 
-#define MAX_USB_PACKET_SIZE (512U)
-#define USB_CDC_DATA_SIZE (MAX_USB_PACKET_SIZE - HEADER_SIZE - CRC_SIZE)
+#define MAX_USB_PACKET_SIZE (1024U)
+/* 338 отсчётов × 3 байта = 1014 Б; полный пакет 1019 Б ≤ 1024 Б.
+   Один CDC_Transmit_FS несёт сразу DMA-половину (2 пакета на половину),
+   что поднимает потолок USB FS bulk выше 169 kSPS. */
+#define USB_CDC_DATA_SIZE (1014U)
+
+_Static_assert((USB_CDC_DATA_SIZE % 3U) == 0U,
+               "USB_CDC_DATA_SIZE must be a multiple of 3 (24-bit samples)");
 
 #define MULTIPLIER 2 // Во сколько раз увеличиваем буфер (например, в 4 раза)
 #define BUFSIZE ((USB_CDC_DATA_SIZE) * 2 * MULTIPLIER)
