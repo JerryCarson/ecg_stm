@@ -161,6 +161,8 @@ _Static_assert((USB_CDC_DATA_SIZE % 3U) == 0U,
 
     extern ADC_Telemetry adc_telemetry;
 
+    extern uint16_t sine_wave[SINE_WAVE_SAMPLES];
+
     extern bool dac_running;
     extern bool adc_running;
 

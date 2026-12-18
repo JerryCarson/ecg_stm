@@ -10,6 +10,10 @@ void internal_DAC_EN_DIS_mgr(void)
             {
                 Error_Handler();
             }
+            if (HAL_DAC_Stop_DMA(&hdac1, DAC_CHANNEL_1) != HAL_OK)
+            {
+                Error_Handler();
+            }
             dac_running = (bool)false;
         }
     }
@@ -17,6 +21,11 @@ void internal_DAC_EN_DIS_mgr(void)
     {
         if (!dac_running)
         {
+            if (HAL_DAC_Start_DMA(&hdac1, DAC_CHANNEL_1, (const uint32_t *)(void *)sine_wave,
+                                  SINE_WAVE_SAMPLES, DAC_ALIGN_12B_R) != HAL_OK)
+            {
+                Error_Handler();
+            }
             if (HAL_TIM_Base_Start(&htim6) != HAL_OK)
             {
                 Error_Handler();
@@ -68,16 +77,18 @@ void GenerateSineWave(uint16_t *array)
 {
     for (uint16_t i = 0U; i < SINE_WAVE_SAMPLES; i++)
     {
-        double angle = (2.0 * 3.1415 * i) / SINE_WAVE_SAMPLES; //-V2568 //-V2568
+        // Phase starts at -pi/2 so the table spans exactly 0..DAC_RESOLUTION (0..VREF).
+        const double pi = 3.14159265358979323846;
+        double angle = (2.0 * pi * (double)i) / (double)SINE_WAVE_SAMPLES - (pi / 2.0);
 
         double sine = sin(angle);
 
         // shift from [-1,1] to [0,1]
         // sine = (sine + 1.25) / 2.28;
-        sine = (sine + 1) / 2;
+        sine = (sine + 1.0) / 2.0;
 
-        // scale to DAC range
-        array[i] = (uint16_t)(sine * DAC_RESOLUTION);
+        // scale to DAC range (round to nearest code)
+        array[i] = (uint16_t)(sine * DAC_RESOLUTION + 0.5);
     }
 }
 

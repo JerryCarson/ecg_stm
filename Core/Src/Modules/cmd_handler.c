@@ -363,6 +363,13 @@ void stop_all(void)
     Latches.INTERNAL_DAC_IsLocked = (bool)true;
     adc1_ctx.start_port->BSRR = (uint32_t)adc1_ctx.start_pin << 16U; // Pull START LOW
     adc2_ctx.start_port->BSRR = (uint32_t)adc2_ctx.start_pin << 16U; // Pull START LOW
+    ADC_StopStream(&adc1_ctx);
+    ADC_StopStream(&adc2_ctx);
+    // Сбросить уже накопленные пакеты, чтобы поток прекратился сразу
+    EXT_ADC1_Stream.queueHead = 0U;
+    EXT_ADC1_Stream.queueTail = 0U;
+    EXT_ADC2_Stream.queueHead = 0U;
+    EXT_ADC2_Stream.queueTail = 0U;
 }
 
 void enable_internal_DAC(void)

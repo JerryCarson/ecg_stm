@@ -282,6 +282,24 @@ void ADC_Init3Wire(adc_context *ctx)
     ADC_DMA_Restart(ctx);
 }
 
+/**
+ * @brief Остановить поток с внешнего АЦП: перевести ADS127L11 в режим start/stop.
+ * @details В synchronized-режиме (CONFIG2 = 0x14) АЦП преобразует непрерывно и
+ *          не реагирует на пин START, поэтому одного START = LOW недостаточно.
+ *          Записывает CONFIG2 = 0x04 (SPEED_MODE=1 — low-speed, START_MODE=00b —
+ *          start/stop), после чего при START = LOW DRDY перестаёт идти и поток
+ *          останавливается. DMA остаётся вооружённым: после START = HIGH
+ *          (команды READ_*) преобразования и поток возобновляются.
+ * @note Перед вызовом пин START должен быть переведён в LOW.
+ */
+void ADC_StopStream(adc_context *ctx)
+{
+    ADC_DMA_Stop(ctx);
+    ADC_SendFrameReset_3Wire(ctx);
+    ADC_SendCommand(ctx, 0x06U, 0x04U); // CONFIG2: low-speed + start/stop
+    ADC_DMA_Restart(ctx);
+}
+
 void ADC_setup(adc_context *ctx)
 {
     ADC_DMA_Stop(ctx);

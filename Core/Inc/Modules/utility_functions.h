@@ -5,6 +5,7 @@
 #include "adc_handler.h"
 #include "uplink_buffer.h"
 #include "tim.h"
+#include "dac.h"
 #include <math.h>
 
 void internal_DAC_EN_DIS_mgr(void);

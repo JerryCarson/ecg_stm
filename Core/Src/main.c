@@ -91,7 +91,7 @@ volatile uint8_t __ALIGNED(4) ADC2_txbuf[4] = {0x00, 0x00, 0x00, 0x00};
 ADC_Telemetry adc_telemetry = {0};
 
 /** @brief Массив данных для генерации синуса (DAC1) */
-static __ALIGNED(4) uint16_t sine_wave[SINE_WAVE_SAMPLES];
+uint16_t __ALIGNED(4) sine_wave[SINE_WAVE_SAMPLES];
 
 /** @brief Буфер значений внутреннего ADC (сигнал ЭКГ) */
 static __ALIGNED(4) uint16_t ecg_buffer[ECG_BUF_SIZE];
@@ -149,7 +149,8 @@ int main(void)
   MX_SPI3_Init();
   /* USER CODE BEGIN 2 */
 
-  stop_all();
+  // Латчи выставлены в set_latches(), START-пины — в LOW в MX_GPIO_Init();
+  // stop_all() здесь не вызывается, т.к. он переводит АЦП в start/stop по SPI.
   HAL_Delay(100);
 
   ADS127L11_HardwareSync_Init(&adc1_ctx);
@@ -171,12 +172,7 @@ int main(void)
 
   // HAL_ADC_Start_DMA(&hadc1, (uint32_t *)(void *)ecg_buffer, ECG_BUF_SIZE);
 
-  /* Старт DAC1 (генерация синуса, отсчеты по таймеру TIM6) */
-  // HAL_DAC_Start_DMA(&hdac1, DAC1_CHANNEL_1, (uint32_t *)(void *)sine_wave, SINE_WAVE_SAMPLES, DAC_ALIGN_12B_R);
-  if (HAL_DAC_Start_DMA(&hdac1, DAC1_CHANNEL_1, (uint32_t *)(void *)sine_wave, SINE_WAVE_SAMPLES, DAC_ALIGN_12B_R) != HAL_OK)
-  {
-    Error_Handler();
-  }
+  /* DAC1 включается по команде EN_DAC в internal_DAC_EN_DIS_mgr() */
 
   // HAL_DACEx_SelfCalibrate(&hdac1, DAC1_CHANNEL_1);
 
@@ -186,8 +182,6 @@ int main(void)
 
   dac_running = (bool)false;
   adc_running = (bool)false;
-
-  Latches.INTERNAL_DAC_IsLocked = false;
 
   CRC->CR = (CRC->CR & ~CRC_CR_POLYSIZE_Msk) | CRC_CR_POLYSIZE_1;
   CRC->POL = 0x07U;  // Polynomial
