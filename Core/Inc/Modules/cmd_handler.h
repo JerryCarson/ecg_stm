@@ -40,7 +40,8 @@ typedef enum CommandID
     FRAME_RESET,
     TOGGLE_A2,            /**< Переключить управляющий пин A2 (PA2) */
     TOGGLE_A3,            /**< Переключить управляющий пин A3 (PA3) */
-    SWITCH_TM_REQUEST     /**< Запросить телеметрию уровней A2/A3 (пакет DATA_TM_SWITCHES) */
+    SWITCH_TM_REQUEST,    /**< Запросить телеметрию уровней A2/A3 (пакет DATA_TM_SWITCHES) */
+    ERRORS_TM_REQUEST     /**< Запросить счётчики ошибок прошивки (пакет DATA_TM_ERRORS) */
 } CommandID;
 
 /**
@@ -113,6 +114,9 @@ void toggle_a3(void);
 
 /** @brief Отправить на ПК телеметрию с логическими уровнями A2 (PA2) и A3 (PA3) */
 void switches_TM_request(void);
+
+/** @brief Отправить на ПК счётчики ошибок прошивки (пакет DATA_TM_ERRORS) */
+void errors_TM_request(void);
 
 /** @brief Обработчик команд от ПК. Ищет полученный от ПК id команды и исполняет команду
  * с таким id если он будет найден.

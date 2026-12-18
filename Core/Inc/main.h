@@ -118,7 +118,8 @@ void Error_Handler(void);
         DATA_PACKET_ERROR, /**< Команда от контроллера к ПК, сигнализирующая об ошибке сравнения контрольных сумм (пакет поврежден) */
         DATA_TM_I_ADC,
         DATA_TM_II_ADC,
-        DATA_TM_SWITCHES   /**< Телеметрия: логические уровни переключателей A2 (PA2) и A3 (PA3) */
+        DATA_TM_SWITCHES,  /**< Телеметрия: логические уровни переключателей A2 (PA2) и A3 (PA3) */
+        DATA_TM_ERRORS     /**< Телеметрия: счётчики ошибок прошивки (очереди USB, DMA, CDC TX) */
     } StreamDataType;
 
 #define ADC_TM_REGS 16U
@@ -157,8 +158,6 @@ void Error_Handler(void);
     extern bool dac_running;
     extern bool adc_running;
 
-    extern volatile bool ht_ready;
-    extern volatile bool tc_ready;
     extern volatile bool usb_ready;
 
 /* USER CODE END Private defines */

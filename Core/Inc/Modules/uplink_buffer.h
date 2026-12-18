@@ -53,6 +53,7 @@ typedef union Uplink_Packet
 #define EXT_ADC1_QUEUE_SIZE 16
 #define EXT_ADC2_QUEUE_SIZE 16
 #define INT_ADC_QUEUE_SIZE 2
+#define DIAG_QUEUE_SIZE 4
 
 _Static_assert((EXT_ADC1_QUEUE_SIZE & (EXT_ADC1_QUEUE_SIZE - 1U)) == 0U,
                "EXT_ADC1_QUEUE_SIZE must be power of two");
@@ -60,10 +61,24 @@ _Static_assert((EXT_ADC2_QUEUE_SIZE & (EXT_ADC2_QUEUE_SIZE - 1U)) == 0U,
                "EXT_ADC2_QUEUE_SIZE must be power of two");
 _Static_assert((INT_ADC_QUEUE_SIZE & (INT_ADC_QUEUE_SIZE - 1U)) == 0U,
                "INT_ADC_QUEUE_SIZE must be power of two");
+_Static_assert((DIAG_QUEUE_SIZE & (DIAG_QUEUE_SIZE - 1U)) == 0U,
+               "DIAG_QUEUE_SIZE must be power of two");
 
 extern Uplink_Packet EXT_ADC1_Queue[EXT_ADC1_QUEUE_SIZE];
 extern Uplink_Packet EXT_ADC2_Queue[EXT_ADC2_QUEUE_SIZE];
 extern Uplink_Packet INT_ADC_Queue[INT_ADC_QUEUE_SIZE];
+extern Uplink_Packet DIAG_Queue[DIAG_QUEUE_SIZE];
+
+/** @brief Счётчики ошибок отправки/очередей, не привязанные к конкретному ADC. */
+typedef struct Uplink_ErrorCounters
+{
+    uint32_t cdc_tx_errors;    /**< CDC_Transmit_FS вернул ошибку (пакет остался в очереди) */
+    uint32_t mps_errors;       /**< Пакет не влезает в USB_CDC_DATA_SIZE и был отброшен */
+    uint32_t push_queue_full;  /**< pushPacket(): очередь была полна, пакет отброшен */
+} Uplink_ErrorCounters;
+
+/** @brief Заполнить структуру текущими значениями счётчиков ошибок uplink. */
+void Uplink_GetErrorCounters(Uplink_ErrorCounters *out);
 
 /** @brief Структура очереди пакетов для передачи по USB. */
 typedef struct Uplink_USB_Stream
@@ -122,6 +137,9 @@ extern Uplink_USB_Stream EXT_ADC2_Stream;
 
 /** @brief Очередь пакетов для сигнала ECG */
 extern Uplink_USB_Stream INT_ADC_Stream;
+
+/** @brief Небольшая приоритетная очередь диагностических пакетов (телеметрия ошибок и т.п.) */
+extern Uplink_USB_Stream DIAG_Stream;
 
 /** @} */
 #endif

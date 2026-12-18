@@ -102,8 +102,6 @@ Downlink_USB_Stream usbStream;
 bool dac_running;
 bool adc_running;
 
-volatile bool ht_ready = false;
-volatile bool tc_ready = false;
 volatile bool usb_ready = true;
 
 Peripheral_latch_set Latches;
@@ -204,30 +202,10 @@ int main(void)
   {
     parse_downlink_data(&usbStream);
 
-    if (adc1_ctx.flags.ht_ready) // TODO переделать флаг в счетчик для распознания ошибок
-    {
-      adc1_ctx.flags.ht_ready = false;
-      // process_dma_chunk(&adc1_ctx, &ADC1_rxbuf[0], HALF_BUFSIZE);
-      process_dma_chunk(&adc1_ctx, &adc1_ctx.dma_ctx.rx_buffer[0], HALF_BUFSIZE);
-    }
-    if (adc1_ctx.flags.tc_ready)
-    {
-      adc1_ctx.flags.tc_ready = false;
-      process_dma_chunk(&adc1_ctx, &adc1_ctx.dma_ctx.rx_buffer[BUFSIZE / 2], HALF_BUFSIZE);
-    }
+    ADC_ProcessReady(&adc1_ctx);
+    ADC_ProcessReady(&adc2_ctx);
 
-    if (adc2_ctx.flags.ht_ready) // TODO переделать флаг в счетчик для распознания ошибок
-    {
-      adc2_ctx.flags.ht_ready = false;
-      // process_dma_chunk(&adc2_ctx, &ADC1_rxbuf[0], HALF_BUFSIZE);
-      process_dma_chunk(&adc2_ctx, &adc2_ctx.dma_ctx.rx_buffer[0], HALF_BUFSIZE);
-    }
-    if (adc2_ctx.flags.tc_ready)
-    {
-      adc2_ctx.flags.tc_ready = false;
-      process_dma_chunk(&adc2_ctx, &adc2_ctx.dma_ctx.rx_buffer[BUFSIZE / 2], HALF_BUFSIZE);
-    }
-
+    stream_data_uplink(&DIAG_Stream); // диагностика — с приоритетом перед потоками данных
     stream_data_uplink(&EXT_ADC1_Stream);
     stream_data_uplink(&EXT_ADC2_Stream);
     // stream_data_uplink(&INT_ADC_Stream);

@@ -29,6 +29,7 @@ adc_context adc1_ctx =
 
         .errs.DMA_Still_active = 0,
         .errs.DMA_Transfer_error = 0,
+        .errs.DMA_Overrun = 0,
         .errs.SPI_Busy = 0,
         .errs.Samples_RB_overflow = 0,
         .errs.USB_Queue_full = 0,
@@ -37,8 +38,10 @@ adc_context adc1_ctx =
         .data_type = DATA_SPI_1,
         .uplink_stream = &EXT_ADC1_Stream,
 
-        .flags.ht_ready = false,
-        .flags.tc_ready = false,
+        .flags.ht_events = 0,
+        .flags.tc_events = 0,
+        .flags.ht_consumed = 0,
+        .flags.tc_consumed = 0,
 
         .dmamux.EXTI_ID = 1,
         .dmamux.periph_ID = 11
@@ -69,6 +72,7 @@ adc_context adc2_ctx =
 
         .errs.DMA_Still_active = 0,
         .errs.DMA_Transfer_error = 0,
+        .errs.DMA_Overrun = 0,
         .errs.SPI_Busy = 0,
         .errs.Samples_RB_overflow = 0,
         .errs.USB_Queue_full = 0,
@@ -77,8 +81,10 @@ adc_context adc2_ctx =
         .data_type = DATA_SPI_2,
         .uplink_stream = &EXT_ADC2_Stream,
 
-        .flags.ht_ready = false,
-        .flags.tc_ready = false,
+        .flags.ht_events = 0,
+        .flags.tc_events = 0,
+        .flags.ht_consumed = 0,
+        .flags.tc_consumed = 0,
 
         .dmamux.EXTI_ID = 9,
         .dmamux.periph_ID = 13
@@ -150,8 +156,10 @@ void ADC_DMA_Restart(adc_context *ctx)
                                 ctx->dma_ctx.TX_half_transfer_cplt |
                                 ctx->dma_ctx.TX_transfer_err;
     ctx->dma_ctx.dma->IFCR = flags_mask;
-    ctx->flags.ht_ready = false;
-    ctx->flags.tc_ready = false;
+    ctx->flags.ht_events = 0;
+    ctx->flags.tc_events = 0;
+    ctx->flags.ht_consumed = 0;
+    ctx->flags.tc_consumed = 0;
 
     __DSB();
     ctx->dma_ctx.rx_channel->CCR |= DMA_CCR_EN;
@@ -296,6 +304,35 @@ void ADC_setup(adc_context *ctx)
     }
 
     ADC_DMA_Restart(ctx);
+}
+
+RAMFUNC void ADC_ProcessReady(adc_context *ctx)
+{
+    uint32_t ht = ctx->flags.ht_events;
+    uint32_t ht_done = ctx->flags.ht_consumed;
+    if (ht != ht_done)
+    {
+        uint32_t pending = ht - ht_done;
+        if (pending > 1U)
+        {
+            ctx->errs.DMA_Overrun += pending - 1U;
+        }
+        ctx->flags.ht_consumed = ht;
+        process_dma_chunk(ctx, &ctx->dma_ctx.rx_buffer[0], HALF_BUFSIZE);
+    }
+
+    uint32_t tc = ctx->flags.tc_events;
+    uint32_t tc_done = ctx->flags.tc_consumed;
+    if (tc != tc_done)
+    {
+        uint32_t pending = tc - tc_done;
+        if (pending > 1U)
+        {
+            ctx->errs.DMA_Overrun += pending - 1U;
+        }
+        ctx->flags.tc_consumed = tc;
+        process_dma_chunk(ctx, &ctx->dma_ctx.rx_buffer[BUFSIZE / 2], HALF_BUFSIZE);
+    }
 }
 
 void ADC_SendCommand(adc_context *ctx, uint8_t cmd, uint8_t data)

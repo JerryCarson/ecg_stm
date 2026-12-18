@@ -241,12 +241,12 @@ void DMA1_Channel2_IRQHandler(void)
 
     if (dma_isr & ctx->dma_ctx.RX_half_transfer_cplt)
     {
-      ctx->flags.ht_ready = true;
+      ctx->flags.ht_events++;
     }
 
     if (dma_isr & ctx->dma_ctx.RX_transfer_cplt)
     {
-      ctx->flags.tc_ready = true;
+      ctx->flags.tc_events++;
     }
 
     if (dma_isr & ctx->dma_ctx.RX_transfer_err)
@@ -349,12 +349,12 @@ void DMA2_Channel1_IRQHandler(void)
 
     if (dma_isr & ctx->dma_ctx.RX_half_transfer_cplt)
     {
-      ctx->flags.ht_ready = true;
+      ctx->flags.ht_events++;
     }
 
     if (dma_isr & ctx->dma_ctx.RX_transfer_cplt)
     {
-      ctx->flags.tc_ready = true;
+      ctx->flags.tc_events++;
     }
 
     if (dma_isr & ctx->dma_ctx.RX_transfer_err)

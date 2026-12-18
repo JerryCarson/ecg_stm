@@ -2,6 +2,7 @@
 Uplink_Packet EXT_ADC1_Queue[EXT_ADC1_QUEUE_SIZE];
 Uplink_Packet EXT_ADC2_Queue[EXT_ADC2_QUEUE_SIZE];
 Uplink_Packet INT_ADC_Queue[INT_ADC_QUEUE_SIZE];
+Uplink_Packet DIAG_Queue[DIAG_QUEUE_SIZE];
 
 Uplink_USB_Stream EXT_ADC1_Stream = {.packetQueue = EXT_ADC1_Queue,
                                      .queueSize = EXT_ADC1_QUEUE_SIZE,
@@ -15,8 +16,12 @@ Uplink_USB_Stream INT_ADC_Stream = {.packetQueue = INT_ADC_Queue,
                                     .queueSize = INT_ADC_QUEUE_SIZE,
                                     .queueHead = 0,
                                     .queueTail = 0};
+Uplink_USB_Stream DIAG_Stream = {.packetQueue = DIAG_Queue,
+                                 .queueSize = DIAG_QUEUE_SIZE,
+                                 .queueHead = 0,
+                                 .queueTail = 0};
 
-static uint32_t errs = 0;
+static uint32_t push_queue_full_errors = 0;
 static inline bool queueFull(Uplink_USB_Stream *stream)
 {
     // errs++;
@@ -63,7 +68,7 @@ RAMFUNC void pushPacket(Uplink_USB_Stream *stream, Uplink_Packet *packet)
     }
     else
     {
-        ++errs;
+        ++push_queue_full_errors;
     }
     // __enable_irq();
 
@@ -81,6 +86,19 @@ RAMFUNC void pushPacket(Uplink_USB_Stream *stream, Uplink_Packet *packet)
 }
 static uint32_t CDC_TX_errors;
 static uint32_t errors_mps = 0;
+static uint8_t cdc_tx_buf[SIZEOF_UPLINK_BUF];
+
+void Uplink_GetErrorCounters(Uplink_ErrorCounters *out)
+{
+    if (out == NULL)
+    {
+        return;
+    }
+    out->cdc_tx_errors = CDC_TX_errors;
+    out->mps_errors = errors_mps;
+    out->push_queue_full = push_queue_full_errors;
+}
+
 RAMFUNC void stream_data_uplink(Uplink_USB_Stream *stream)
 {
     Uplink_Packet *pkt = peekPacket(stream);
@@ -96,19 +114,13 @@ RAMFUNC void stream_data_uplink(Uplink_USB_Stream *stream)
             return;
         }
         usb_ready = false;
-        // static uint8_t buf[USB_CDC_DATA_SIZE + HEADER_SIZE + CRC_SIZE];
-        // buf[0] = (uint8_t)pkt->raw[0];
-        // buf[1] = (uint8_t)pkt->raw[1];
-        // buf[2] = (uint8_t)pkt->raw[2];
-        // buf[3] = (uint8_t)pkt->raw[3];
-        // for (size_t i = 0U; i < len; i++)
-        // {
-        //     buf[HEADER_SIZE + i] = pkt->fields.payload[i];
-        // }
 
-        // buf[HEADER_SIZE + len] = pkt->fields.crc;
+        // USB читает память до окончания передачи, поэтому отправляем копию:
+        // слот очереди можно безопасно освободить сразу после запуска передачи.
+        uint16_t total = (uint16_t)(len + HEADER_SIZE + CRC_SIZE);
+        memcpy(cdc_tx_buf, pkt->raw, total);
 
-        if (CDC_Transmit_FS(pkt->raw, (uint16_t)(len + HEADER_SIZE + CRC_SIZE)) == USBD_OK)
+        if (CDC_Transmit_FS(cdc_tx_buf, total) == USBD_OK)
         {
             consumePacket(stream);
         }

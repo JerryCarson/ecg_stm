@@ -22,7 +22,8 @@ const CommandEntry cmd_table[] = {
     {FRAME_RESET, ADC_FrameReset_3Wire},
     {TOGGLE_A2, toggle_a2},
     {TOGGLE_A3, toggle_a3},
-    {SWITCH_TM_REQUEST, switches_TM_request}};
+    {SWITCH_TM_REQUEST, switches_TM_request},
+    {ERRORS_TM_REQUEST, errors_TM_request}};
 
 #define CONF_REGS_AMOUNT 13
 #define FIRST_CONF_REG_ADDR 0x03U
@@ -56,6 +57,32 @@ void toggle_a3(void)
 }
 
 #define SWITCH_TM_PAYLOAD_LEN 2U
+#define ERRORS_TM_PAYLOAD_LEN 40U // 10 x uint32 little-endian
+
+static void finalize_packet_crc(Uplink_Packet *pkt, uint16_t payload_len)
+{
+    CRC->CR |= CRC_CR_RESET;
+    while ((CRC->CR & CRC_CR_RESET) != 0U)
+    {
+    };
+    for (uint8_t i = 0U; i < HEADER_SIZE; i++)
+    {
+        *(__IO uint8_t *)&CRC->DR = pkt->raw[i];
+    }
+    for (uint16_t i = 0U; i < payload_len; i++)
+    {
+        *(__IO uint8_t *)&CRC->DR = pkt->fields.payload[i];
+    }
+    pkt->raw[HEADER_SIZE + payload_len] = (uint8_t)CRC->DR;
+}
+
+static void put_u32_le(uint8_t *dst, uint32_t value)
+{
+    dst[0] = (uint8_t)(value & 0xFFU);
+    dst[1] = (uint8_t)((value >> 8U) & 0xFFU);
+    dst[2] = (uint8_t)((value >> 16U) & 0xFFU);
+    dst[3] = (uint8_t)((value >> 24U) & 0xFFU);
+}
 
 void switches_TM_request(void)
 {
@@ -63,21 +90,37 @@ void switches_TM_request(void)
     pkt.fields.payload[0] = (SWITCH_A2_GPIO_Port->ODR & SWITCH_A2_Pin) ? 1U : 0U;
     pkt.fields.payload[1] = (SWITCH_A3_GPIO_Port->ODR & SWITCH_A3_Pin) ? 1U : 0U;
 
-    CRC->CR |= CRC_CR_RESET;
-    while ((CRC->CR & CRC_CR_RESET) != 0U)
-    {
-    };
-    for (uint8_t i = 0U; i < HEADER_SIZE; i++)
-    {
-        *(__IO uint8_t *)&CRC->DR = pkt.raw[i];
-    }
-    for (uint8_t i = 0U; i < SWITCH_TM_PAYLOAD_LEN; i++)
-    {
-        *(__IO uint8_t *)&CRC->DR = pkt.fields.payload[i];
-    }
-    pkt.raw[HEADER_SIZE + SWITCH_TM_PAYLOAD_LEN] = (uint8_t)CRC->DR;
-
+    finalize_packet_crc(&pkt, SWITCH_TM_PAYLOAD_LEN);
     pushPacket(&EXT_ADC1_Stream, &pkt);
+}
+
+void errors_TM_request(void)
+{
+    static Uplink_Packet pkt;
+    pkt = create_packet(DATA_TM_ERRORS, ERRORS_TM_PAYLOAD_LEN);
+
+    Uplink_ErrorCounters counters;
+    Uplink_GetErrorCounters(&counters);
+
+    uint32_t values[ERRORS_TM_PAYLOAD_LEN / 4U];
+    values[0] = HAL_GetTick();
+    values[1] = adc1_ctx.errs.USB_Queue_full;
+    values[2] = adc2_ctx.errs.USB_Queue_full;
+    values[3] = adc1_ctx.errs.DMA_Overrun;
+    values[4] = adc2_ctx.errs.DMA_Overrun;
+    values[5] = adc1_ctx.errs.DMA_Transfer_error;
+    values[6] = adc2_ctx.errs.DMA_Transfer_error;
+    values[7] = counters.cdc_tx_errors;
+    values[8] = counters.push_queue_full;
+    values[9] = counters.mps_errors;
+
+    for (uint32_t i = 0U; i < ERRORS_TM_PAYLOAD_LEN / 4U; i++)
+    {
+        put_u32_le(&pkt.fields.payload[i * 4U], values[i]);
+    }
+
+    finalize_packet_crc(&pkt, ERRORS_TM_PAYLOAD_LEN);
+    pushPacket(&DIAG_Stream, &pkt);
 }
 
 static uint8_t ADC_ReadRegisterBlocking(adc_context *ctx, uint8_t reg_addr)

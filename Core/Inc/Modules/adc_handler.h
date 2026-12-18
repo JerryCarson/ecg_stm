@@ -41,6 +41,7 @@ typedef struct err_counters
 {
    volatile uint32_t DMA_Still_active;         /**/
    volatile uint32_t DMA_Transfer_error;       /**/
+   volatile uint32_t DMA_Overrun;              /**< Пропущенные события HT/TC (половина буфера перезаписана) */
    volatile uint32_t SPI_Busy;                 /**/
    volatile uint32_t Samples_RB_overflow;      /**/
    volatile uint32_t USB_Queue_full;           /**/
@@ -49,8 +50,10 @@ typedef struct err_counters
 
 typedef struct ADC_flags
 {
-   volatile bool ht_ready;
-   volatile bool tc_ready;
+   volatile uint32_t ht_events; /**< Счётчик событий Half Transfer (инкремент в ISR) */
+   volatile uint32_t tc_events; /**< Счётчик событий Transfer Complete (инкремент в ISR) */
+   uint32_t ht_consumed;        /**< Сколько событий HT уже обработано (главный цикл) */
+   uint32_t tc_consumed;        /**< Сколько событий TC уже обработано (главный цикл) */
 } ADC_flags;
 
 typedef struct DMAMUX_ctx
@@ -183,6 +186,16 @@ void ADC_Init3Wire(adc_context *ctx);
 void ADC_DMA_Stop(adc_context *ctx);
 void ADC_DMA_Restart(adc_context *ctx);
 void ADC_SendFrameReset_3Wire(adc_context *ctx);
+
+/**
+ * @brief Обработать готовые половины кольцевого RX DMA.
+ * @details Вызывается из главного цикла. Сравнивает счётчики событий HT/TC,
+ *          выставленные в DMA ISR, и обрабатывает новые половины буфера.
+ *          Если событий накопилось больше одного, считает пропущенные в
+ *          @ref err_counters.DMA_Overrun (данные перезаписаны DMA).
+ * @param ctx Указатель на контекст @ref adc_context.
+ */
+RAMFUNC void ADC_ProcessReady(adc_context *ctx);
 
 /** @} */
 #endif /* ADC_HANDLER_H */
