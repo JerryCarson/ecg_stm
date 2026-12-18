@@ -26,6 +26,7 @@
 
 - [Документация на код](https://jerrycarson.github.io/ecg_stm/)
 - [Отчёт по отладке прошивки без CS на новой плате](DEBUG_REPORT.md)
+- [USB CDC: большие пакеты и защита от потерь](USB_CDC_LARGE_PACKETS.md)
 - [Распределение выводов](new-pinout.md)
 
 ## Содержание
