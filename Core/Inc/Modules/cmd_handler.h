@@ -37,7 +37,10 @@ typedef enum CommandID
     EXT_ADC_TM_REQUEST,   /**< Прочитать регистры обоих внешних ADC. Данные отправляются в @ref adc_telemetry */
     CONFIG_EXT_ADC_I,
     CONFIG_EXT_ADC_II,
-    FRAME_RESET
+    FRAME_RESET,
+    TOGGLE_A2,            /**< Переключить управляющий пин A2 (PA2) */
+    TOGGLE_A3,            /**< Переключить управляющий пин A3 (PA3) */
+    SWITCH_TM_REQUEST     /**< Запросить телеметрию уровней A2/A3 (пакет DATA_TM_SWITCHES) */
 } CommandID;
 
 /**
@@ -101,6 +104,15 @@ void config_ext_adc_I(void);
 void config_ext_adc_II(void);
 
 void ADC_FrameReset_3Wire(void);
+
+/** @brief Переключить состояние управляющего пина A2 (PA2) */
+void toggle_a2(void);
+
+/** @brief Переключить состояние управляющего пина A3 (PA3) */
+void toggle_a3(void);
+
+/** @brief Отправить на ПК телеметрию с логическими уровнями A2 (PA2) и A3 (PA3) */
+void switches_TM_request(void);
 
 /** @brief Обработчик команд от ПК. Ищет полученный от ПК id команды и исполняет команду
  * с таким id если он будет найден.

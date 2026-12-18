@@ -117,7 +117,8 @@ void Error_Handler(void);
         DATA_PC_CMD,       /**< Команда контроллеру от ПК. Сама команда содержится в сегменте данных в пакете */
         DATA_PACKET_ERROR, /**< Команда от контроллера к ПК, сигнализирующая об ошибке сравнения контрольных сумм (пакет поврежден) */
         DATA_TM_I_ADC,
-        DATA_TM_II_ADC
+        DATA_TM_II_ADC,
+        DATA_TM_SWITCHES   /**< Телеметрия: логические уровни переключателей A2 (PA2) и A3 (PA3) */
     } StreamDataType;
 
 #define ADC_TM_REGS 16U

@@ -19,7 +19,10 @@ const CommandEntry cmd_table[] = {
     {EXT_ADC_TM_REQUEST, ext_adc_TM_request},
     {CONFIG_EXT_ADC_I, config_ext_adc_I},
     {CONFIG_EXT_ADC_II, config_ext_adc_II},
-    {FRAME_RESET, ADC_FrameReset_3Wire}};
+    {FRAME_RESET, ADC_FrameReset_3Wire},
+    {TOGGLE_A2, toggle_a2},
+    {TOGGLE_A3, toggle_a3},
+    {SWITCH_TM_REQUEST, switches_TM_request}};
 
 #define CONF_REGS_AMOUNT 13
 #define FIRST_CONF_REG_ADDR 0x03U
@@ -40,6 +43,41 @@ void ADC_FrameReset_3Wire(void)
     ADC_DMA_Stop(&adc1_ctx);
     ADC_SendFrameReset_3Wire(&adc1_ctx);
     ADC_DMA_Restart(&adc1_ctx);
+}
+
+void toggle_a2(void)
+{
+    HAL_GPIO_TogglePin(SWITCH_A2_GPIO_Port, SWITCH_A2_Pin);
+}
+
+void toggle_a3(void)
+{
+    HAL_GPIO_TogglePin(SWITCH_A3_GPIO_Port, SWITCH_A3_Pin);
+}
+
+#define SWITCH_TM_PAYLOAD_LEN 2U
+
+void switches_TM_request(void)
+{
+    Uplink_Packet pkt = create_packet(DATA_TM_SWITCHES, SWITCH_TM_PAYLOAD_LEN);
+    pkt.fields.payload[0] = (SWITCH_A2_GPIO_Port->ODR & SWITCH_A2_Pin) ? 1U : 0U;
+    pkt.fields.payload[1] = (SWITCH_A3_GPIO_Port->ODR & SWITCH_A3_Pin) ? 1U : 0U;
+
+    CRC->CR |= CRC_CR_RESET;
+    while ((CRC->CR & CRC_CR_RESET) != 0U)
+    {
+    };
+    for (uint8_t i = 0U; i < HEADER_SIZE; i++)
+    {
+        *(__IO uint8_t *)&CRC->DR = pkt.raw[i];
+    }
+    for (uint8_t i = 0U; i < SWITCH_TM_PAYLOAD_LEN; i++)
+    {
+        *(__IO uint8_t *)&CRC->DR = pkt.fields.payload[i];
+    }
+    pkt.raw[HEADER_SIZE + SWITCH_TM_PAYLOAD_LEN] = (uint8_t)CRC->DR;
+
+    pushPacket(&EXT_ADC1_Stream, &pkt);
 }
 
 static uint8_t ADC_ReadRegisterBlocking(adc_context *ctx, uint8_t reg_addr)
