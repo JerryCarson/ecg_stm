@@ -156,6 +156,10 @@ int main(void)
 
   ADS127L11_HardwareSync_Init(&adc1_ctx);
   ADS127L11_HardwareSync_Init(&adc2_ctx);
+  // Put ADCs into 3-wire mode (CS is held LOW) right after boot so that
+  // register access works even before the first EXT_ADC_RST_CFG command.
+  ADC_Init3Wire(&adc1_ctx);
+  ADC_Init3Wire(&adc2_ctx);
   // ADS127L11_HardwareSync_Init(&adc2_ctx);
 
   // ADC_setup(&adc1_ctx);

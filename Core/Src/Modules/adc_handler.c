@@ -255,6 +255,25 @@ static void ADC_SendResetPattern(adc_context *ctx)
     }
 }
 
+/**
+ * @brief Select 3-wire SPI mode and align frames at startup.
+ * @details The ADS127L11 enters 3-wire mode only if CS is LOW when the SPI /
+ *          power-on reset finishes (SBAS946 8.5.9). At MCU power-up PC4/PC6 are
+ *          high-impedance until MX_GPIO_Init drives them low, so the ADC may
+ *          come up in 4-wire mode and ignore all commands while CS is held LOW
+ *          (register reads return zeros). Sending the 1023-ones + 0 reset
+ *          pattern in polling mode resets the ADC, re-samples CS = LOW and
+ *          selects 3-wire mode, leaving the ADC in its reset configuration
+ *          (start/stop mode, no conversions while START is LOW).
+ * @note Call after ADS127L11_HardwareSync_Init(), once SPI is configured.
+ */
+void ADC_Init3Wire(adc_context *ctx)
+{
+    ADC_DMA_Stop(ctx);
+    ADC_SendResetPattern(ctx);
+    ADC_DMA_Restart(ctx);
+}
+
 void ADC_setup(adc_context *ctx)
 {
     ADC_DMA_Stop(ctx);

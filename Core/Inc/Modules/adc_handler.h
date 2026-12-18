@@ -179,6 +179,7 @@ RAMFUNC FORCE_INLINE void process_dma_chunk(adc_context *ctx, uint8_t *src, uint
 }
 
 void ADC_SendCommand(adc_context *ctx, uint8_t cmd, uint8_t data);
+void ADC_Init3Wire(adc_context *ctx);
 void ADC_DMA_Stop(adc_context *ctx);
 void ADC_DMA_Restart(adc_context *ctx);
 void ADC_SendFrameReset_3Wire(adc_context *ctx);
