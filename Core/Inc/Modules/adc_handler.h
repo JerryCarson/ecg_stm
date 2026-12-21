@@ -79,6 +79,7 @@ typedef struct adc_context
    Uplink_USB_Stream *uplink_stream; /**< Указатель на буфер, из которого данные отправляются на ПК */
    ADC_flags flags;
    DMAMUX_ctx dmamux;
+   bool hw_streaming; /**< Факт: АЦП преобразует (генерит DRDY). Трогают analog_reconcile() и EXT_ADC_RST_RECONFIG() */
 } adc_context;
 
 /** @brief Контекст для обработки прерываний от I ADC */

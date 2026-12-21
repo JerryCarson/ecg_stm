@@ -32,7 +32,7 @@ typedef enum CommandID
     READ_ECG_ONLY,        /**< Чтение только сигнала ECG  */
     IGNORE_LO_DISRUPT,    /**< Игнорировать отрыв электродов */
     DISIGNORE_LO_DISRUPT, /**< Не игнорировать отрыв электродов */
-    RESET_LATCHES,        /**< Включить всё (выставить все @ref Latches в 0) */
+    RESET_LATCHES,        /**< Включить DAC и ЭКГ (acq_request = ACQ_MODE_ECG, dac_request = true). ID зафиксирован протоколом */
     TEST_SEND_SPI_DATA,   /**< Тестовая команда для отправки данных по SPI */
     EXT_ADC_TM_REQUEST,   /**< Прочитать регистры обоих внешних ADC. Данные отправляются в @ref adc_telemetry */
     CONFIG_EXT_ADC_I,
@@ -64,37 +64,36 @@ typedef struct CommandEntry
  */
 void ext_adc_TM_request(void);
 
-/** @brief Остановить работу аналоговой периферии. */
+/** @brief Запросить остановку всей аналоговой периферии (acq_request = ACQ_MODE_OFF, dac_request = false).
+ *  Применяется в analog_reconcile(): START в LOW, ADC_StopStream(), остановка TIM7/TIM6,
+ *  сброс очередей пакетов. */
 void stop_all(void);
 
-/** @brief Сбросить все @ref Latches в 0 (разблокировать работу всей периферии). */
-void reset_latches(void);
-
-/** @brief Сбросить все @ref Latches в 1 (заблокировать работу всей периферии). */
-void set_latches(void);
+/** @brief Включить DAC и внутренний ADC (ЭКГ). Обработчик команды RESET_LATCHES. */
+void enable_dac_and_ecg(void);
 
 /** @brief Сбросить и переконфигурировать внешние ADC */
 void EXT_ADC_RST_RECONFIG(void);
 
-/** @brief Активировать внутренний DAC (генерация синуса) */
+/** @brief Запросить включение DAC (dac_request = true; применяется в analog_reconcile) */
 void enable_internal_DAC(void);
 
-/** @brief Активировать сбор данных с обоих внешних ADC */
+/** @brief Запросить сбор данных с обоих внешних ADC (acq_request = ACQ_MODE_EXT_BOTH) */
 void enable_both_external_ADC(void);
 
-/** @brief Активировать сбор данных с I внешнего ADC */
+/** @brief Запросить сбор данных с I внешнего ADC (acq_request = ACQ_MODE_EXT_I) */
 void enable_external_ADC_I(void);
 
-/** @brief Активировать сбор данных с II внешнего ADC */
+/** @brief Запросить сбор данных с II внешнего ADC (acq_request = ACQ_MODE_EXT_II) */
 void enable_external_ADC_II(void);
 
-/** @brief Сбор данных только с внутреннего ADC (экг сигнал) */
+/** @brief Запросить сбор данных только с внутреннего ADC (acq_request = ACQ_MODE_ECG) */
 void read_ecg_only(void);
 
-/** @brief Игнорировать отрыв электрода */
+/** @brief Игнорировать отрыв электрода (analog_status.lo_disrupt_ignored = true) */
 void ignore_LO_disrupt(void);
 
-/** @brief Не игнорировать отрыв электрода */
+/** @brief Не игнорировать отрыв электрода (analog_status.lo_disrupt_ignored = false) */
 void disignore_LO_disrupt(void);
 
 /** @brief Тест отправки данных по SPI */

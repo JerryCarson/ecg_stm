@@ -5,7 +5,7 @@
 #include "utility_functions.h"
 
 const CommandEntry cmd_table[] = {
-    {RESET_LATCHES, reset_latches},
+    {RESET_LATCHES, enable_dac_and_ecg},
     {STOP_ALL_ANALOG, stop_all},
     {EXT_ADC_RST_CFG, EXT_ADC_RST_RECONFIG},
     {EN_DAC, enable_internal_DAC},
@@ -329,91 +329,72 @@ void ext_adc_TM_request(void)
     // pushPacket(&EXT_ADC2_Stream, &packet);
 }
 
-void reset_latches(void)
+void enable_dac_and_ecg(void)
 {
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)false;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)false;
-    Latches.INTERNAL_ADC_IsLocked = (bool)false;
-    Latches.INTERNAL_DAC_IsLocked = (bool)false;
-    Latches.LO_SIGLNAL_USAGE_IsLocked = (bool)false;
-    Latches.LO_DISRUPTED = (bool)false;
-}
-
-void set_latches(void)
-{
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)true;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)true;
-    Latches.INTERNAL_ADC_IsLocked = (bool)true;
-    Latches.INTERNAL_DAC_IsLocked = (bool)true;
-    Latches.LO_SIGLNAL_USAGE_IsLocked = (bool)true;
-    Latches.LO_DISRUPTED = (bool)true;
+    /* Бывшая RESET_LATCHES: в старом коде снимала все защёлки, что фактически
+       включало DAC и внутренний ADC (внешние не стартовали — START никто не
+       поднимал). В новой модели «включить всё» = DAC + ЭКГ. */
+    acq_request = ACQ_MODE_ECG;
+    dac_request = (bool)true;
+    analog_status.lo_disrupt_ignored = (bool)false; /* как в старом reset_latches() */
 }
 
 void EXT_ADC_RST_RECONFIG(void)
 {
     ADC_setup(&adc1_ctx);
     ADC_setup(&adc2_ctx);
+
+    /* После ADC_setup() оба АЦП в synchronized-режиме (CONFIG2 = 0x14) и
+       преобразуют непрерывно независимо от START — так же вёл себя старый код.
+       Фиксируем факт и запрашиваем режим EXT_BOTH, чтобы analog_reconcile()
+       не гасил поток, который команда только что запустила. */
+    adc1_ctx.hw_streaming = (bool)true;
+    adc2_ctx.hw_streaming = (bool)true;
+    acq_request = ACQ_MODE_EXT_BOTH;
 }
 
 void stop_all(void)
 {
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)true;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)true;
-    Latches.INTERNAL_ADC_IsLocked = (bool)true;
-    Latches.INTERNAL_DAC_IsLocked = (bool)true;
-    adc1_ctx.start_port->BSRR = (uint32_t)adc1_ctx.start_pin << 16U; // Pull START LOW
-    adc2_ctx.start_port->BSRR = (uint32_t)adc2_ctx.start_pin << 16U; // Pull START LOW
-    ADC_StopStream(&adc1_ctx);
-    ADC_StopStream(&adc2_ctx);
-    // Сбросить уже накопленные пакеты, чтобы поток прекратился сразу
-    EXT_ADC1_Stream.queueHead = 0U;
-    EXT_ADC1_Stream.queueTail = 0U;
-    EXT_ADC2_Stream.queueHead = 0U;
-    EXT_ADC2_Stream.queueTail = 0U;
+    /* Команда только выражает намерение; железо переводит analog_reconcile()
+       в главном цикле: START в LOW, ADC_StopStream() (CONFIG2 = 0x04),
+       остановка TIM7/TIM6 и сброс очередей пакетов. */
+    acq_request = ACQ_MODE_OFF;
+    dac_request = (bool)false;
 }
 
 void enable_internal_DAC(void)
 {
-    Latches.INTERNAL_DAC_IsLocked = (bool)false;
+    dac_request = (bool)true;
 }
 
 void enable_both_external_ADC(void)
 {
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)false;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)false;
-    adc1_ctx.start_port->BSRR = adc1_ctx.start_pin;
-    adc2_ctx.start_port->BSRR = adc2_ctx.start_pin;
+    acq_request = ACQ_MODE_EXT_BOTH;
 }
 
 void enable_external_ADC_I(void)
 {
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)false;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)true;
-    adc1_ctx.start_port->BSRR = adc1_ctx.start_pin;
+    acq_request = ACQ_MODE_EXT_I;
 }
 
 void enable_external_ADC_II(void)
 {
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)true;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)false;
-    adc2_ctx.start_port->BSRR = adc2_ctx.start_pin;
+    acq_request = ACQ_MODE_EXT_II;
 }
 
 void read_ecg_only(void)
 {
-    Latches.EXTERNAL_ADC_I_IsLocked = (bool)true;
-    Latches.EXTERNAL_ADC_II_IsLocked = (bool)true;
-    Latches.INTERNAL_ADC_IsLocked = (bool)false;
+    acq_request = ACQ_MODE_ECG;
 }
 
 void ignore_LO_disrupt(void)
 {
-    Latches.LO_SIGLNAL_USAGE_IsLocked = (bool)true;
+    analog_status.lo_disrupt_ignored = (bool)true;
 }
 
 void disignore_LO_disrupt(void)
 {
-    Latches.LO_SIGLNAL_USAGE_IsLocked = (bool)false;
+    analog_status.lo_disrupt_ignored = (bool)false;
 }
 
 void test_send_spi_data(void)

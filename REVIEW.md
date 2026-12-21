@@ -121,6 +121,12 @@ TODO в коде). Половина буфера заполняется за 2.5
 проверялись в ISR). Управление идёт только уровнем START-пина; `stop_all()` не трогает DMA/DMAMUX и
 это здесь допустимо, но сама защёлка — мёртвая.
 
+> Обновление (ветка `latches-refactor`): защёлки заменены на модель «запрос → факт» —
+> `AcqMode` (`acq_request` / `acq_active`) и `dac_request`, согласователь `analog_reconcile()`
+> в главном цикле; `EXTERNAL_ADC_*_IsLocked` удалены, `LO_*` вынесены в `AnalogStatus`
+> (статус отдельно от команд). `READ_I_CH_ONLY` / `READ_II_CH_ONLY` / `READ_ECG_ONLY`
+> теперь действительно останавливают остальные каналы.
+
 ### 4.8. Заглушки и недописанное
 
 - `test_send_spi_data()` пустая — [cmd_handler.c:398](Core/Src/Modules/cmd_handler.c#L398).

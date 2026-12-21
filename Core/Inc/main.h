@@ -88,18 +88,48 @@ void Error_Handler(void);
 
 /* USER CODE BEGIN Private defines */
 
-    typedef struct Peripheral_latch_set
+    /**
+     * @brief Режим сбора данных аналогового тракта.
+     * @details Взаимно исключающие режимы вместо набора независимых флагов:
+     *          команды READ_* и STOP_ALL_ANALOG только записывают @ref acq_request,
+     *          а всё железо переводится в запрошенное состояние функцией
+     *          @ref analog_reconcile() из главного цикла.
+     */
+    typedef enum AcqMode
     {
-        volatile bool INTERNAL_DAC_IsLocked;
-        volatile bool INTERNAL_ADC_IsLocked;
-        volatile bool EXTERNAL_ADC_I_IsLocked;
-        volatile bool EXTERNAL_ADC_II_IsLocked;
-        volatile bool LO_DISRUPTED;
-        volatile bool LO_SIGLNAL_USAGE_IsLocked;
+        ACQ_MODE_OFF,      /**< Аналоговый тракт остановлен (START = LOW, TIM7/TIM6 стоят) */
+        ACQ_MODE_ECG,      /**< Только внутренний ADC (сигнал ЭКГ, TIM7) */
+        ACQ_MODE_EXT_I,    /**< Только внешний ADC I */
+        ACQ_MODE_EXT_II,   /**< Только внешний ADC II */
+        ACQ_MODE_EXT_BOTH, /**< Оба внешних ADC */
+    } AcqMode;
 
-    } Peripheral_latch_set;
+    /**
+     * @brief «Запрошенное» и «фактическое» состояние аналогового тракта.
+     * @details Запрос пишет ТОЛЬКО обработчик команд (process_command),
+     *          факт трогает ТОЛЬКО analog_reconcile() в главном цикле.
+     *          Благодаря этому противоречивые комбинации невозможны,
+     *          а повторная команда включения идемпотентна.
+     */
+    extern volatile AcqMode acq_request; /**< Запрошенный режим сбора (пишет только обработчик команд) */
+    extern AcqMode acq_active;           /**< Фактический режим сбора (трогает только analog_reconcile) */
+    extern volatile bool dac_request;    /**< Запрос на включение DAC (пишет только обработчик команд) */
 
-    extern Peripheral_latch_set Latches;
+    /**
+     * @brief Статус аналогового тракта (факты, не команды).
+     * @details dac_running/ecg_running трогает только @ref analog_reconcile(),
+     *          lo_disrupted пишет EXTI-ISR отрыва электродов,
+     *          lo_disrupt_ignored пишут команды IGNORE/DISIGNORE_LO_DISRUPT.
+     */
+    typedef struct AnalogStatus
+    {
+        volatile bool lo_disrupted;       /**< Отрыв электродов (факт с LO_P/LO_M, пишется в EXTI ISR) */
+        volatile bool lo_disrupt_ignored; /**< Игнорировать отрыв электродов (пишется командами) */
+        bool dac_running;                 /**< Факт: DAC запущен (DAC + TIM6) */
+        bool ecg_running;                 /**< Факт: ЭКГ идёт (TIM7 запущен) */
+    } AnalogStatus;
+
+    extern AnalogStatus analog_status;
 
     /**
      * @brief Типы данных, отправляемых на ПК.
@@ -162,9 +192,6 @@ _Static_assert((USB_CDC_DATA_SIZE % 3U) == 0U,
     extern ADC_Telemetry adc_telemetry;
 
     extern uint16_t sine_wave[SINE_WAVE_SAMPLES];
-
-    extern bool dac_running;
-    extern bool adc_running;
 
     extern volatile bool usb_ready;
 

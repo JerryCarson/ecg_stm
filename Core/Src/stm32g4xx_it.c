@@ -312,11 +312,11 @@ void EXTI15_10_IRQHandler(void)
     EXTI->PR1 = EXTI_PR1_PIF13 | EXTI_PR1_PIF14;
     if ((HAL_GPIO_ReadPin(LO_M_GPIO_Port, LO_M_Pin) == 0U) && (HAL_GPIO_ReadPin(LO_P_GPIO_Port, LO_P_Pin) == 0U))
     {
-      Latches.LO_DISRUPTED = (bool)true;
+      analog_status.lo_disrupted = (bool)true;
     }
     else
     {
-      Latches.LO_DISRUPTED = (bool)false;
+      analog_status.lo_disrupted = (bool)false;
     }
   }
   /* USER CODE END EXTI15_10_IRQn 0 */

@@ -77,8 +77,9 @@
 - `Core/Src/gpio.c:48`: `HAL_GPIO_WritePin(GPIOA, SWITCH_A2_Pin|SWITCH_A3_Pin, GPIO_PIN_SET);` → PA2/PA3 = **HIGH**.
 - `ecg_stm_proj.ioc`: `PA2.PinState=GPIO_PIN_SET`, `PA3.PinState=GPIO_PIN_SET`.
 - В собранном `.elf` (`MX_GPIO_Init`): перед `HAL_GPIO_WritePin(GPIOA, 0x0C, ...)` стояло `movs r2, #1`.
-- Других изменений PA2/PA3 в коде нет; команды `READ_I_CH_ONLY`/`READ_II_CH_ONLY` управляют только
-  START-пинами и latch-флагами. В `DEBUG_REPORT.md` ранее было ошибочно записано «HIGH».
+- Других изменений PA2/PA3 в коде нет; команды `READ_I_CH_ONLY`/`READ_II_CH_ONLY` только записывают
+  режим сбора (`acq_request`), а START-пинами и режимом АЦП управляет `analog_reconcile()`.
+  В `DEBUG_REPORT.md` ранее было ошибочно записано «HIGH».
 
 Сделано:
 - `Core/Src/gpio.c:48`: `GPIO_PIN_SET` → `GPIO_PIN_RESET`.

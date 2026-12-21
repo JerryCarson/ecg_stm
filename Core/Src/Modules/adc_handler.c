@@ -44,7 +44,9 @@ adc_context adc1_ctx =
         .flags.tc_consumed = 0,
 
         .dmamux.EXTI_ID = 1,
-        .dmamux.periph_ID = 11
+        .dmamux.periph_ID = 11,
+
+        .hw_streaming = false
 
 };
 
@@ -87,7 +89,9 @@ adc_context adc2_ctx =
         .flags.tc_consumed = 0,
 
         .dmamux.EXTI_ID = 9,
-        .dmamux.periph_ID = 13
+        .dmamux.periph_ID = 13,
+
+        .hw_streaming = false
 
 };
 

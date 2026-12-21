@@ -99,12 +99,16 @@ static __ALIGNED(4) uint16_t ecg_buffer[ECG_BUF_SIZE];
 /** @brief Кольцевой буфер для потока данных с ПК */
 Downlink_USB_Stream usbStream;
 
-bool dac_running;
-bool adc_running;
-
 volatile bool usb_ready = true;
 
-Peripheral_latch_set Latches;
+/** @brief Запрошенный режим сбора. Пишет ТОЛЬКО обработчик команд (process_command). */
+volatile AcqMode acq_request;
+/** @brief Фактический режим сбора. Трогает ТОЛЬКО analog_reconcile(). */
+AcqMode acq_active;
+/** @brief Запрос на включение DAC. Пишет ТОЛЬКО обработчик команд. */
+volatile bool dac_request;
+/** @brief Факты о состоянии аналогового тракта. */
+AnalogStatus analog_status;
 
 /* USER CODE END 0 */
 
@@ -132,7 +136,16 @@ int main(void)
   SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
-  set_latches();
+  /* Стартовое состояние: тракт остановлен (аналог прежнего set_latches()).
+     Запрос и факт разделены: команды с ПК пишут acq_request/dac_request,
+     железо переводит analog_reconcile() в главном цикле. */
+  acq_request = ACQ_MODE_OFF;
+  acq_active = ACQ_MODE_OFF;
+  dac_request = (bool)false;
+  analog_status.lo_disrupted = (bool)false;
+  analog_status.lo_disrupt_ignored = (bool)false;
+  analog_status.dac_running = (bool)false;
+  analog_status.ecg_running = (bool)false;
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
@@ -149,8 +162,9 @@ int main(void)
   MX_SPI3_Init();
   /* USER CODE BEGIN 2 */
 
-  // Латчи выставлены в set_latches(), START-пины — в LOW в MX_GPIO_Init();
-  // stop_all() здесь не вызывается, т.к. он переводит АЦП в start/stop по SPI.
+  // Тракт в ACQ_MODE_OFF (acq_request/acq_active), START-пины — в LOW в MX_GPIO_Init();
+  // stop_all() здесь не вызывается: он переводит АЦП в start/stop по SPI, а на старте
+  // АЦП и так в reset-конфигурации (start/stop) и не преобразуют.
   HAL_Delay(100);
 
   ADS127L11_HardwareSync_Init(&adc1_ctx);
@@ -172,7 +186,7 @@ int main(void)
 
   // HAL_ADC_Start_DMA(&hadc1, (uint32_t *)(void *)ecg_buffer, ECG_BUF_SIZE);
 
-  /* DAC1 включается по команде EN_DAC в internal_DAC_EN_DIS_mgr() */
+  /* DAC1 включается по команде EN_DAC через analog_reconcile() */
 
   // HAL_DACEx_SelfCalibrate(&hdac1, DAC1_CHANNEL_1);
 
@@ -180,8 +194,8 @@ int main(void)
   DWT->CYCCNT = 0;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
-  dac_running = (bool)false;
-  adc_running = (bool)false;
+  analog_status.dac_running = (bool)false;
+  analog_status.ecg_running = (bool)false;
 
   CRC->CR = (CRC->CR & ~CRC_CR_POLYSIZE_Msk) | CRC_CR_POLYSIZE_1;
   CRC->POL = 0x07U;  // Polynomial
@@ -203,8 +217,7 @@ int main(void)
     stream_data_uplink(&EXT_ADC1_Stream);
     stream_data_uplink(&EXT_ADC2_Stream);
     // stream_data_uplink(&INT_ADC_Stream);
-    internal_DAC_EN_DIS_mgr();
-    internal_ADC_EN_DIS_mgr();
+    analog_reconcile();
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -264,11 +277,11 @@ void SystemClock_Config(void)
 /** @brief Двойная буферизация сигнала ЭКГ. Срабатывает  при заполнении первой половины буфера*/
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
 {
-  if ((hadc->Instance == ADC1)) /* && (!Latches.INTERNAL_ADC_IsLocked) && ((!Latches.LO_DISRUPTED) && (!Latches.LO_SIGLNAL_USAGE_IsLocked))) */
+  if ((hadc->Instance == ADC1)) /* Включение ЭКГ теперь гейтится TIM7 в analog_reconcile(), здесь — только фильтр отрыва электродов */
   {
-    if (Latches.LO_DISRUPTED)
+    if (analog_status.lo_disrupted)
     {
-      if (!Latches.LO_SIGLNAL_USAGE_IsLocked)
+      if (!analog_status.lo_disrupt_ignored)
       {
         return;
       }
@@ -290,11 +303,11 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
 /** @brief Двойная буферизация сигнала ЭКГ. Срабатывает  при заполнении второй половины буфера*/
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
-  if ((hadc->Instance == ADC1)) /*&& (!Latches.INTERNAL_ADC_IsLocked) && ((!Latches.LO_DISRUPTED) && (!Latches.LO_SIGLNAL_USAGE_IsLocked)))*/
+  if ((hadc->Instance == ADC1)) /* Включение ЭКГ гейтится TIM7 в analog_reconcile(), здесь — только фильтр отрыва электродов */
   {
-    if (Latches.LO_DISRUPTED)
+    if (analog_status.lo_disrupted)
     {
-      if (!Latches.LO_SIGLNAL_USAGE_IsLocked)
+      if (!analog_status.lo_disrupt_ignored)
       {
         return;
       }

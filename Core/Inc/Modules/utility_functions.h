@@ -8,8 +8,14 @@
 #include "dac.h"
 #include <math.h>
 
-void internal_DAC_EN_DIS_mgr(void);
-void internal_ADC_EN_DIS_mgr(void);
+/**
+ * @brief Согласователь аналогового тракта: приводит железо к запрошенному состоянию.
+ * @details Единственная точка применения acq_request/dac_request, записанных
+ *          обработчиками команд. Вызывается в главном цикле; тяжёлые операции
+ *          (SPI-сессия ADC_StopStream, старт/стоп TIM/DAC) выполняются только
+ *          при смене состояния.
+ */
+void analog_reconcile(void);
 Uplink_Packet create_packet(StreamDataType t, uint16_t len);
 RAMFUNC void processAdcBatches1(adc_context *ctx);
 void ADS127L11_HardwareSync_Init(adc_context *ctx);
