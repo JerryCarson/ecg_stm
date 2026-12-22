@@ -41,8 +41,16 @@ typedef enum CommandID
     TOGGLE_A2,            /**< Переключить управляющий пин A2 (PA2) */
     TOGGLE_A3,            /**< Переключить управляющий пин A3 (PA3) */
     SWITCH_TM_REQUEST,    /**< Запросить телеметрию уровней A2/A3 (пакет DATA_TM_SWITCHES) */
-    ERRORS_TM_REQUEST     /**< Запросить счётчики ошибок прошивки (пакет DATA_TM_ERRORS) */
+    ERRORS_TM_REQUEST,    /**< Запросить счётчики ошибок прошивки (пакет DATA_TM_ERRORS) */
+    SET_ANALOG_STATE,     /**< Задать состояние тракта маской (биты: DAC, ЭКГ, ADC I, ADC II) */
+    ANALOG_STATUS_TM_REQUEST /**< Запросить факт состояния тракта (пакет DATA_TM_ANALOG_STATUS) */
 } CommandID;
+
+/** @brief Биты маски команды SET_ANALOG_STATE */
+#define AQ_DAC  (1U << 0) /**< DAC вкл */
+#define AQ_ECG  (1U << 1) /**< ЭКГ вкл */
+#define AQ_EXT1 (1U << 2) /**< ADC I вкл */
+#define AQ_EXT2 (1U << 3) /**< ADC II вкл */
 
 /**
  * @brief Тип указателя на функцию-обработчик команды.
@@ -116,6 +124,12 @@ void switches_TM_request(void);
 
 /** @brief Отправить на ПК счётчики ошибок прошивки (пакет DATA_TM_ERRORS) */
 void errors_TM_request(void);
+
+/** @brief Задать состояние тракта из маски (команда SET_ANALOG_STATE) */
+void set_analog_state(uint8_t mask);
+
+/** @brief Отправить на ПК факт состояния тракта (пакет DATA_TM_ANALOG_STATUS) */
+void analog_status_TM_request(void);
 
 /** @brief Обработчик команд от ПК. Ищет полученный от ПК id команды и исполняет команду
  * с таким id если он будет найден.

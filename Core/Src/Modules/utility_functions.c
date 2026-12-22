@@ -67,7 +67,7 @@ void analog_reconcile(void)
 
     /* --- Внутренний ADC (ЭКГ): фактическое включение = таймер TIM7.
            Гейтить пакеты в ADC-колбэках не нужно — нет таймера, нет и конверсий. --- */
-    const bool ecg_on = (acq_request == ACQ_MODE_ECG);
+    const bool ecg_on = (acq_request == ACQ_MODE_ECG) || ecg_request;
     if (ecg_on != analog_status.ecg_running)
     {
         if (ecg_on)

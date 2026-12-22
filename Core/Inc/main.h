@@ -114,6 +114,7 @@ void Error_Handler(void);
     extern volatile AcqMode acq_request; /**< Запрошенный режим сбора (пишет только обработчик команд) */
     extern AcqMode acq_active;           /**< Фактический режим сбора (трогает только analog_reconcile) */
     extern volatile bool dac_request;    /**< Запрос на включение DAC (пишет только обработчик команд) */
+    extern volatile bool ecg_request;    /**< Запрос на включение ЭКГ (пишет только обработчик команд) */
 
     /**
      * @brief Статус аналогового тракта (факты, не команды).
@@ -149,7 +150,8 @@ void Error_Handler(void);
         DATA_TM_I_ADC,
         DATA_TM_II_ADC,
         DATA_TM_SWITCHES,  /**< Телеметрия: логические уровни переключателей A2 (PA2) и A3 (PA3) */
-        DATA_TM_ERRORS     /**< Телеметрия: счётчики ошибок прошивки (очереди USB, DMA, CDC TX) */
+        DATA_TM_ERRORS,    /**< Телеметрия: счётчики ошибок прошивки (очереди USB, DMA, CDC TX) */
+        DATA_TM_ANALOG_STATUS /**< Телеметрия: факт состояния аналогового тракта, 6 байт */
     } StreamDataType;
 
 #define ADC_TM_REGS 16U

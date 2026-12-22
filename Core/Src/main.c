@@ -107,6 +107,8 @@ volatile AcqMode acq_request;
 AcqMode acq_active;
 /** @brief Запрос на включение DAC. Пишет ТОЛЬКО обработчик команд. */
 volatile bool dac_request;
+/** @brief Запрос на включение ЭКГ. Пишет ТОЛЬКО обработчик команд. */
+volatile bool ecg_request;
 /** @brief Факты о состоянии аналогового тракта. */
 AnalogStatus analog_status;
 
@@ -142,6 +144,7 @@ int main(void)
   acq_request = ACQ_MODE_OFF;
   acq_active = ACQ_MODE_OFF;
   dac_request = (bool)false;
+  ecg_request = (bool)false;
   analog_status.lo_disrupted = (bool)false;
   analog_status.lo_disrupt_ignored = (bool)false;
   analog_status.dac_running = (bool)false;
@@ -216,7 +219,7 @@ int main(void)
     stream_data_uplink(&DIAG_Stream); // диагностика — с приоритетом перед потоками данных
     stream_data_uplink(&EXT_ADC1_Stream);
     stream_data_uplink(&EXT_ADC2_Stream);
-    // stream_data_uplink(&INT_ADC_Stream);
+    stream_data_uplink(&INT_ADC_Stream);
     analog_reconcile();
     /* USER CODE END WHILE */
 

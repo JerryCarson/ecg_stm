@@ -23,7 +23,8 @@ const CommandEntry cmd_table[] = {
     {TOGGLE_A2, toggle_a2},
     {TOGGLE_A3, toggle_a3},
     {SWITCH_TM_REQUEST, switches_TM_request},
-    {ERRORS_TM_REQUEST, errors_TM_request}};
+    {ERRORS_TM_REQUEST, errors_TM_request},
+    {ANALOG_STATUS_TM_REQUEST, analog_status_TM_request}};
 
 #define CONF_REGS_AMOUNT 13
 #define FIRST_CONF_REG_ADDR 0x03U
@@ -58,6 +59,7 @@ void toggle_a3(void)
 
 #define SWITCH_TM_PAYLOAD_LEN 2U
 #define ERRORS_TM_PAYLOAD_LEN 40U // 10 x uint32 little-endian
+#define ANALOG_STATUS_PAYLOAD_LEN 6U
 
 static void finalize_packet_crc(Uplink_Packet *pkt, uint16_t payload_len)
 {
@@ -120,6 +122,20 @@ void errors_TM_request(void)
     }
 
     finalize_packet_crc(&pkt, ERRORS_TM_PAYLOAD_LEN);
+    pushPacket(&DIAG_Stream, &pkt);
+}
+
+void analog_status_TM_request(void)
+{
+    Uplink_Packet pkt = create_packet(DATA_TM_ANALOG_STATUS, ANALOG_STATUS_PAYLOAD_LEN);
+    pkt.fields.payload[0] = (uint8_t)acq_active;
+    pkt.fields.payload[1] = analog_status.dac_running ? 1U : 0U;
+    pkt.fields.payload[2] = analog_status.ecg_running ? 1U : 0U;
+    pkt.fields.payload[3] = analog_status.lo_disrupt_ignored ? 1U : 0U;
+    pkt.fields.payload[4] = (SWITCH_A2_GPIO_Port->ODR & SWITCH_A2_Pin) ? 1U : 0U;
+    pkt.fields.payload[5] = (SWITCH_A3_GPIO_Port->ODR & SWITCH_A3_Pin) ? 1U : 0U;
+
+    finalize_packet_crc(&pkt, ANALOG_STATUS_PAYLOAD_LEN);
     pushPacket(&DIAG_Stream, &pkt);
 }
 
@@ -336,6 +352,7 @@ void enable_dac_and_ecg(void)
        поднимал). В новой модели «включить всё» = DAC + ЭКГ. */
     acq_request = ACQ_MODE_ECG;
     dac_request = (bool)true;
+    ecg_request = (bool)false; /* ЭКГ ведёт acq_request, отдельный флаг не нужен */
     analog_status.lo_disrupt_ignored = (bool)false; /* как в старом reset_latches() */
 }
 
@@ -353,6 +370,20 @@ void EXT_ADC_RST_RECONFIG(void)
     acq_request = ACQ_MODE_EXT_BOTH;
 }
 
+void set_analog_state(uint8_t mask)
+{
+    dac_request = (mask & AQ_DAC) != 0U;
+    ecg_request = (mask & AQ_ECG) != 0U;
+    if ((mask & AQ_EXT1) && (mask & AQ_EXT2))
+        acq_request = ACQ_MODE_EXT_BOTH;
+    else if (mask & AQ_EXT1)
+        acq_request = ACQ_MODE_EXT_I;
+    else if (mask & AQ_EXT2)
+        acq_request = ACQ_MODE_EXT_II;
+    else
+        acq_request = ACQ_MODE_OFF;
+}
+
 void stop_all(void)
 {
     /* Команда только выражает намерение; железо переводит analog_reconcile()
@@ -360,6 +391,7 @@ void stop_all(void)
        остановка TIM7/TIM6 и сброс очередей пакетов. */
     acq_request = ACQ_MODE_OFF;
     dac_request = (bool)false;
+    ecg_request = (bool)false;
 }
 
 void enable_internal_DAC(void)
@@ -422,6 +454,13 @@ void process_command(const uint8_t *payload, uint16_t len) //-V2506
     {
         memmove(ext_adc_configs, &payload[1], CONF_REGS_AMOUNT);
     } // TODO Дописать для ADC2
+
+    /* Команда с данными: SET_ANALOG_STATE, payload = [19][mask] */
+    if ((cmd == SET_ANALOG_STATE) && (len == 2U))
+    {
+        set_analog_state(payload[1]);
+        return;
+    }
 
     for (uint32_t i = 0U; i < sizeof(cmd_table) / sizeof(*cmd_table); i++)
     {
