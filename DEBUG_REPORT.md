@@ -1,7 +1,7 @@
 # Отчёт по отладке прошивки без CS на новой плате
 
 Дата: 2026-12-17. Плата подключена через ST-Link (SN `37FF71064E573436FBC61243`, V2J45S7, 3.3 В).
-Прошивка: `ecg_double_adc_works_utest` (вариант без CS, hardware sync GPIO → DMAMUX).
+Прошивка: `ecg-mcu-firmware` (вариант без CS, hardware sync GPIO → DMAMUX).
 Пиновая таблица платы: `new-pinout.md`.
 
 Примечание: ST-Link определяет МК как **STM32G491CCU6 (линейка G491xC/E, 256 КБ Flash, 112 КБ RAM, Rev Z)**
