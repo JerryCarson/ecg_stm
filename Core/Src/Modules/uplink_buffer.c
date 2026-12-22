@@ -25,14 +25,15 @@ static uint32_t push_queue_full_errors = 0;
 static inline bool queueFull(Uplink_USB_Stream *stream)
 {
     // errs++;
-    return ((stream->queueHead + 1U) & (stream->queueSize - 1U)) == stream->queueTail;
+    return ((stream->queueHead + 1U) & (stream->queueSize - 1U)) ==
+           __atomic_load_n(&stream->queueTail, __ATOMIC_ACQUIRE);
 }
 
 static inline bool queueEmpty(Uplink_USB_Stream *stream)
 {
-    const uint32_t head = (uint32_t)__atomic_load_n(&(stream->queueHead), __ATOMIC_RELAXED);
-    const uint32_t tail = (uint32_t)__atomic_load_n(&(stream->queueTail), __ATOMIC_RELAXED);
-    return head == tail; // TODO проверить работоспособность
+    const uint32_t head = (uint32_t)__atomic_load_n(&(stream->queueHead), __ATOMIC_ACQUIRE);
+    const uint32_t tail = (uint32_t)__atomic_load_n(&(stream->queueTail), __ATOMIC_ACQUIRE);
+    return head == tail;
 }
 
 RAMFUNC Uplink_Packet *peekPacket(Uplink_USB_Stream *stream) //-V2506
@@ -47,42 +48,34 @@ RAMFUNC Uplink_Packet *peekPacket(Uplink_USB_Stream *stream) //-V2506
 
 RAMFUNC void consumePacket(Uplink_USB_Stream *stream)
 {
-    // __disable_irq();
     if (!queueEmpty(stream))
     {
-        stream->queueTail = (uint8_t)((stream->queueTail + 1U) & (stream->queueSize - 1U));
+        const uint8_t next = (uint8_t)((stream->queueTail + 1U) & (stream->queueSize - 1U));
+        __atomic_store_n(&stream->queueTail, next, __ATOMIC_RELEASE);
     }
-    // __enable_irq();
 }
 
 RAMFUNC void pushPacket(Uplink_USB_Stream *stream, Uplink_Packet *packet)
 {
-    bool full;
-    uint8_t idx;
-    // __disable_irq();
-    full = queueFull(stream);
-    if (!full)
-    {
-        idx = stream->queueHead;
-        stream->queueHead = (uint8_t)((stream->queueHead + 1U) & (stream->queueSize - 1U));
-    }
-    else
+    if (queueFull(stream))
     {
         ++push_queue_full_errors;
+        return;
     }
-    // __enable_irq();
 
-    if (!full)
-    {
-        Uplink_Packet *qPacket = &(stream->packetQueue[idx]);
-        qPacket->fields.header = CMD_HEADER;
-        qPacket->fields.dataType = packet->fields.dataType;
-        qPacket->fields.lenMSB = packet->fields.lenMSB;
-        qPacket->fields.lenLSB = packet->fields.lenLSB;
-        qPacket->fields.crc = packet->fields.crc;
-        uint16_t len = (uint16_t)((packet->fields.lenMSB << 8) | (packet->fields.lenLSB & 0xFF));
-        (void)memcpy(qPacket->fields.payload, packet->fields.payload, len+1);
-    }
+    const uint8_t idx = stream->queueHead;
+    Uplink_Packet *qPacket = &(stream->packetQueue[idx]);
+    qPacket->fields.header = CMD_HEADER;
+    qPacket->fields.dataType = packet->fields.dataType;
+    qPacket->fields.lenMSB = packet->fields.lenMSB;
+    qPacket->fields.lenLSB = packet->fields.lenLSB;
+    qPacket->fields.crc = packet->fields.crc;
+    uint16_t len = (uint16_t)((packet->fields.lenMSB << 8) | (packet->fields.lenLSB & 0xFF));
+    (void)memcpy(qPacket->fields.payload, packet->fields.payload, len+1);
+
+    // Публикуем слот только после заполнения: потребитель (главный цикл)
+    // может опередить ISR и отправить недописанный пакет с битой CRC
+    __atomic_store_n(&stream->queueHead, (uint8_t)((idx + 1U) & (stream->queueSize - 1U)), __ATOMIC_RELEASE);
 }
 static uint32_t CDC_TX_errors;
 static uint32_t errors_mps = 0;

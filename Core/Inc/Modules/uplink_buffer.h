@@ -53,7 +53,7 @@ typedef union Uplink_Packet
 #define EXT_ADC1_QUEUE_SIZE 16
 #define EXT_ADC2_QUEUE_SIZE 16
 #define INT_ADC_QUEUE_SIZE 2
-#define DIAG_QUEUE_SIZE 4
+#define DIAG_QUEUE_SIZE 16
 
 _Static_assert((EXT_ADC1_QUEUE_SIZE & (EXT_ADC1_QUEUE_SIZE - 1U)) == 0U,
                "EXT_ADC1_QUEUE_SIZE must be power of two");

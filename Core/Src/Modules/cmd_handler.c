@@ -93,7 +93,7 @@ void switches_TM_request(void)
     pkt.fields.payload[1] = (SWITCH_A3_GPIO_Port->ODR & SWITCH_A3_Pin) ? 1U : 0U;
 
     finalize_packet_crc(&pkt, SWITCH_TM_PAYLOAD_LEN);
-    pushPacket(&EXT_ADC1_Stream, &pkt);
+    pushPacket(&DIAG_Stream, &pkt);
 }
 
 void errors_TM_request(void)
@@ -316,7 +316,7 @@ void ext_adc_TM_request(void)
     }
     pkt.raw[HEADER_SIZE+ADC_TM_REGS] = (uint8_t)CRC->DR;
     // (void)memcpy(&pkt.data, adc_telemetry.adc1_reg_data, ADC_TM_REGS);
-    pushPacket(&EXT_ADC1_Stream, &pkt);
+    pushPacket(&DIAG_Stream, &pkt);
 
     ADC_DMA_Restart(&adc1_ctx);
 
@@ -342,7 +342,7 @@ void ext_adc_TM_request(void)
     }
     pkt1.raw[HEADER_SIZE + ADC_TM_REGS] = (uint8_t)CRC->DR;
     // (void)memcpy(&pkt1.data, adc_telemetry.adc1_reg_data, ADC_TM_REGS);
-    pushPacket(&EXT_ADC2_Stream, &pkt1);
+    pushPacket(&DIAG_Stream, &pkt1);
 
     ADC_DMA_Restart(&adc2_ctx);
 
