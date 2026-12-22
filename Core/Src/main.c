@@ -277,6 +277,32 @@ void SystemClock_Config(void)
 
 /* USER CODE BEGIN 4 */
 
+/** @brief CRC-8 пакета (полином 0x07, init 0, MSB-first).
+ *  @details Программный аналог аппаратного CRC (совпадает с приложением).
+ *           Вычисляется в ISR, поэтому не трогает общий блок CRC (он занят
+ *           главным циклом: process_dma_chunk, downlink_parser, cmd_handler). */
+static uint8_t ecg_packet_crc(const Uplink_Packet *packet, uint16_t payload_len)
+{
+  uint8_t crc = 0U;
+  const uint8_t *raw = packet->raw;
+  for (uint16_t i = 0U; i < (uint16_t)(HEADER_SIZE + payload_len); i++)
+  {
+    crc ^= raw[i];
+    for (uint8_t bit = 0U; bit < 8U; bit++)
+    {
+      if ((crc & 0x80U) != 0U)
+      {
+        crc = (uint8_t)((crc << 1U) ^ 0x07U);
+      }
+      else
+      {
+        crc = (uint8_t)(crc << 1U);
+      }
+    }
+  }
+  return crc;
+}
+
 /** @brief Двойная буферизация сигнала ЭКГ. Срабатывает  при заполнении первой половины буфера*/
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
 {
@@ -298,6 +324,7 @@ void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *hadc)
       packet.fields.payload[i * 2U] = (uint8_t)(ecg_buffer[i] & 0xFFU);
       packet.fields.payload[i * 2U + 1U] = (uint8_t)((ecg_buffer[i] >> 8U) & 0xFFU);
     }
+    packet.raw[HEADER_SIZE + ECG_BUF_SIZE] = ecg_packet_crc(&packet, (uint16_t)ECG_BUF_SIZE);
 
     pushPacket(&INT_ADC_Stream, &packet);
   }
@@ -322,6 +349,7 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
       packet.fields.payload[i * 2U] = (uint8_t)(ecg_buffer[i + ECG_BUF_SIZE / 2U] & 0xFFU);
       packet.fields.payload[i * 2U + 1U] = (uint8_t)((ecg_buffer[i + ECG_BUF_SIZE / 2U] >> 8U) & 0xFFU);
     }
+    packet.raw[HEADER_SIZE + ECG_BUF_SIZE] = ecg_packet_crc(&packet, (uint16_t)ECG_BUF_SIZE);
 
     pushPacket(&INT_ADC_Stream, &packet);
   }

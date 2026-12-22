@@ -263,6 +263,10 @@ void config_ext_adc_I()
         if (ext_adc_configs[i] != 0xFF)
         {
             ADC_SendCommand(ctx, i + FIRST_CONF_REG_ADDR, ext_adc_configs[i]);
+            if ((i + FIRST_CONF_REG_ADDR) == 0x06U)
+            {
+                ctx->config2_active = ext_adc_configs[i]; /* запомнить рабочий CONFIG2 */
+            }
         }
     }
 
@@ -279,6 +283,10 @@ void config_ext_adc_II() // TODO дописать как в I
         if (ext_adc_configs[i] != 0xFF)
         {
             ADC_SendCommand(ctx, i + FIRST_CONF_REG_ADDR, ext_adc_configs[i]);
+            if ((i + FIRST_CONF_REG_ADDR) == 0x06U)
+            {
+                ctx->config2_active = ext_adc_configs[i]; /* запомнить рабочий CONFIG2 */
+            }
         }
     }
 

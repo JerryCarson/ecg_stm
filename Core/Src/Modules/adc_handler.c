@@ -46,7 +46,8 @@ adc_context adc1_ctx =
         .dmamux.EXTI_ID = 1,
         .dmamux.periph_ID = 11,
 
-        .hw_streaming = false
+        .hw_streaming = false,
+        .config2_active = 0x00U
 
 };
 
@@ -91,7 +92,8 @@ adc_context adc2_ctx =
         .dmamux.EXTI_ID = 9,
         .dmamux.periph_ID = 13,
 
-        .hw_streaming = false
+        .hw_streaming = false,
+        .config2_active = 0x00U
 
 };
 
@@ -314,7 +316,13 @@ void ADC_setup(adc_context *ctx)
 
     for (uint16_t i = 0; i < sizeof(ADC_setup_regs) / sizeof(*ADC_setup_regs); i++)
     {
-        ADC_SendCommand(ctx, ((ADC_setup_regs[i] >> 8) & 0xFF), (ADC_setup_regs[i] & 0xFF));
+        const uint8_t reg = (uint8_t)((ADC_setup_regs[i] >> 8) & 0xFFU);
+        const uint8_t val = (uint8_t)(ADC_setup_regs[i] & 0xFFU);
+        ADC_SendCommand(ctx, reg, val);
+        if (reg == 0x06U)
+        {
+            ctx->config2_active = val; /* запоминаем рабочий CONFIG2 для повторного старта */
+        }
     }
 
     while (ctx->spi->SR & SPI_SR_BSY)

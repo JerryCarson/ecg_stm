@@ -2,8 +2,10 @@
 
 /** @brief Перевести внешний ADC в состояние «поток включён/выключен».
  *  @details Фактическое включение потока = START + режим АЦП:
- *           - включение: START = HIGH; в start/stop-режиме (CONFIG2 = 0x04)
- *             этого достаточно для запуска преобразований и потока DRDY;
+ *           - включение: вернуть рабочий CONFIG2 (config2_active), затем START = HIGH;
+ *             ADC_StopStream() при выключении записал CONFIG2 = 0x04 (low-speed +
+ *             start/stop), поэтому без возврата CONFIG2 АЦП стартовал бы на пониженной
+ *             скорости (50 kSPS вместо рабочей);
  *           - выключение: START = LOW + ADC_StopStream() (перевод АЦП в
  *             start/stop, CONFIG2 = 0x04): в synchronized-режиме одного
  *             уровня START недостаточно.
@@ -14,6 +16,10 @@ static void set_ext_adc_streaming(adc_context *ctx, bool on)
 {
     if (on)
     {
+        ADC_DMA_Stop(ctx);
+        ADC_SendFrameReset_3Wire(ctx);
+        ADC_SendCommand(ctx, 0x06U, ctx->config2_active);
+        ADC_DMA_Restart(ctx);
         ctx->start_port->BSRR = ctx->start_pin;
         ctx->hw_streaming = (bool)true;
     }

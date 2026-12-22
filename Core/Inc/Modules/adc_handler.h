@@ -80,6 +80,7 @@ typedef struct adc_context
    ADC_flags flags;
    DMAMUX_ctx dmamux;
    bool hw_streaming; /**< Факт: АЦП преобразует (генерит DRDY). Трогают analog_reconcile() и EXT_ADC_RST_RECONFIG() */
+   uint8_t config2_active; /**< Рабочий CONFIG2 (до записи 0x04 в ADC_StopStream). Его возвращает set_ext_adc_streaming(on) */
 } adc_context;
 
 /** @brief Контекст для обработки прерываний от I ADC */
