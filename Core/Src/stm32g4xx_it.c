@@ -1,20 +1,20 @@
 /* USER CODE BEGIN Header */
 /**
-  ******************************************************************************
-  * @file    stm32g4xx_it.c
-  * @brief   Interrupt Service Routines.
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2026 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file    stm32g4xx_it.c
+ * @brief   Interrupt Service Routines.
+ ******************************************************************************
+ * @attention
+ *
+ * Copyright (c) 2026 STMicroelectronics.
+ * All rights reserved.
+ *
+ * This software is licensed under terms that can be found in the LICENSE file
+ * in the root directory of this software component.
+ * If no LICENSE file comes with this software, it is provided AS-IS.
+ *
+ ******************************************************************************
+ */
 /* USER CODE END Header */
 
 /* Includes ------------------------------------------------------------------*/
@@ -22,6 +22,9 @@
 #include "stm32g4xx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "uplink_buffer.h"
+#include "adc_handler.h"
+#include "main.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -59,7 +62,7 @@ extern PCD_HandleTypeDef hpcd_USB_FS;
 extern DMA_HandleTypeDef hdma_adc1;
 extern DMA_HandleTypeDef hdma_dac1_ch1;
 extern DMA_HandleTypeDef hdma_spi1_rx;
-extern SPI_HandleTypeDef hspi1;
+extern DMA_HandleTypeDef hdma_spi2_rx;
 /* USER CODE BEGIN EV */
 
 /* USER CODE END EV */
@@ -76,7 +79,7 @@ void NMI_Handler(void)
 
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
-   while (1)
+  while (1)
   {
   }
   /* USER CODE END NonMaskableInt_IRQn 1 */
@@ -222,26 +225,53 @@ void DMA1_Channel1_IRQHandler(void)
 void DMA1_Channel2_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA1_Channel2_IRQn 0 */
+  // 1. Читаем регистр статуса прерываний (ISR) один раз
+  adc_context *ctx = &adc1_ctx;
+  uint32_t dma_isr = ctx->dma_ctx.dma->ISR;
 
+  // 2. Маска для Канала 2: Half Transfer, Transfer Complete, Transfer Error
+  const uint32_t CH_MASK = ctx->dma_ctx.RX_half_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_err;
+
+  // 3. Проверяем, есть ли вообще прерывания от Канала 2
+  if (dma_isr & CH_MASK)
+  {
+    ctx->dma_ctx.dma->IFCR = CH_MASK;
+
+    if (dma_isr & ctx->dma_ctx.RX_half_transfer_cplt)
+    {
+      ctx->flags.ht_events++;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_cplt)
+    {
+      ctx->flags.tc_events++;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_err)
+    {
+      ctx->errs.DMA_Transfer_error++;
+    }
+  }
   /* USER CODE END DMA1_Channel2_IRQn 0 */
-  HAL_DMA_IRQHandler(&hdma_spi1_rx);
   /* USER CODE BEGIN DMA1_Channel2_IRQn 1 */
 
   /* USER CODE END DMA1_Channel2_IRQn 1 */
 }
 
 /**
-  * @brief This function handles DMA1 channel3 global interrupt.
+  * @brief This function handles DMA1 channel4 global interrupt.
   */
-void DMA1_Channel3_IRQHandler(void)
+void DMA1_Channel4_IRQHandler(void)
 {
-  /* USER CODE BEGIN DMA1_Channel3_IRQn 0 */
+  /* USER CODE BEGIN DMA1_Channel4_IRQn 0 */
 
-  /* USER CODE END DMA1_Channel3_IRQn 0 */
+  /* USER CODE END DMA1_Channel4_IRQn 0 */
   HAL_DMA_IRQHandler(&hdma_adc1);
-  /* USER CODE BEGIN DMA1_Channel3_IRQn 1 */
+  /* USER CODE BEGIN DMA1_Channel4_IRQn 1 */
 
-  /* USER CODE END DMA1_Channel3_IRQn 1 */
+  /* USER CODE END DMA1_Channel4_IRQn 1 */
 }
 
 /**
@@ -252,7 +282,6 @@ void USB_HP_IRQHandler(void)
   /* USER CODE BEGIN USB_HP_IRQn 0 */
 
   /* USER CODE END USB_HP_IRQn 0 */
-  HAL_PCD_IRQHandler(&hpcd_USB_FS);
   /* USER CODE BEGIN USB_HP_IRQn 1 */
 
   /* USER CODE END USB_HP_IRQn 1 */
@@ -273,17 +302,70 @@ void USB_LP_IRQHandler(void)
 }
 
 /**
-  * @brief This function handles SPI1 global interrupt.
+  * @brief This function handles EXTI line[15:10] interrupts.
   */
-void SPI1_IRQHandler(void)
+void EXTI15_10_IRQHandler(void)
 {
-  /* USER CODE BEGIN SPI1_IRQn 0 */
+  /* USER CODE BEGIN EXTI15_10_IRQn 0 */
+  if ((EXTI->PR1 & (EXTI_PR1_PIF13 | EXTI_PR1_PIF14)) != 0U)
+  {
+    EXTI->PR1 = EXTI_PR1_PIF13 | EXTI_PR1_PIF14;
+    if ((HAL_GPIO_ReadPin(LO_M_GPIO_Port, LO_M_Pin) == 0U) && (HAL_GPIO_ReadPin(LO_P_GPIO_Port, LO_P_Pin) == 0U))
+    {
+      analog_status.lo_disrupted = (bool)true;
+    }
+    else
+    {
+      analog_status.lo_disrupted = (bool)false;
+    }
+  }
+  /* USER CODE END EXTI15_10_IRQn 0 */
+  /* USER CODE BEGIN EXTI15_10_IRQn 1 */
 
-  /* USER CODE END SPI1_IRQn 0 */
-  HAL_SPI_IRQHandler(&hspi1);
-  /* USER CODE BEGIN SPI1_IRQn 1 */
+  /* USER CODE END EXTI15_10_IRQn 1 */
+}
 
-  /* USER CODE END SPI1_IRQn 1 */
+/**
+  * @brief This function handles DMA2 channel1 global interrupt.
+  */
+void DMA2_Channel1_IRQHandler(void)
+{
+  /* USER CODE BEGIN DMA2_Channel1_IRQn 0 */
+  // TODO Заполнить
+  //  1. Читаем статус DMA2
+  adc_context *ctx = &adc2_ctx;
+  uint32_t dma_isr = ctx->dma_ctx.dma->ISR;
+
+  // 2. Маска для Канала 1
+  // const uint32_t CH1_MASK = DMA_ISR_HTIF1 | DMA_ISR_TCIF1 | DMA_ISR_TEIF1;
+  const uint32_t CH_MASK = ctx->dma_ctx.RX_half_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_cplt |
+                           ctx->dma_ctx.RX_transfer_err;
+
+  if (dma_isr & CH_MASK)
+  {
+    // 3. Сразу очищаем флаги Канала 1 в DMA2
+    ctx->dma_ctx.dma->IFCR = CH_MASK;
+
+    if (dma_isr & ctx->dma_ctx.RX_half_transfer_cplt)
+    {
+      ctx->flags.ht_events++;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_cplt)
+    {
+      ctx->flags.tc_events++;
+    }
+
+    if (dma_isr & ctx->dma_ctx.RX_transfer_err)
+    {
+      ctx->errs.DMA_Transfer_error++;
+    }
+  }
+  /* USER CODE END DMA2_Channel1_IRQn 0 */
+  /* USER CODE BEGIN DMA2_Channel1_IRQn 1 */
+
+  /* USER CODE END DMA2_Channel1_IRQn 1 */
 }
 
 /* USER CODE BEGIN 1 */

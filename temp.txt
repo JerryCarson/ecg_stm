@@ -1,0 +1,343 @@
+void EXTI15_10_IRQHandler(void)
+{
+  /* USER CODE BEGIN EXTI15_10_IRQn 0 */
+    if ((EXTI->PR1 & EXTI_PR1_PIF15) != 0U) // Для ADCII
+    {
+        EXTI->PR1 = EXTI_PR1_PIF15;
+        // __DSB();
+        if ((!Latches.EXTERNAL_ADC_II_IsLocked))
+        {
+            ADC_DRDY_ISR(&adc2_ctx);
+        }
+    }
+
+    if ((EXTI->PR1 & EXTI_PR1_PIF10) != 0U) // Для ADC I
+    {
+        EXTI->PR1 = EXTI_PR1_PIF10;
+        // __DSB();
+        if ((!Latches.EXTERNAL_ADC_I_IsLocked))
+        {
+            ADC_DRDY_ISR(&adc1_ctx);
+        }
+    }
+  /* USER CODE END EXTI15_10_IRQn 0 */
+  /* USER CODE BEGIN EXTI15_10_IRQn 1 */
+
+  /* USER CODE END EXTI15_10_IRQn 1 */
+}
+
+RAMFUNC FORCE_INLINE void ADC_DRDY_ISR(adc_context *ctx)
+{
+   ctx->DRDY_IsLow = (bool)1;
+   SPI_DMA_TX_RX_byte_array_isr(ctx, SPI_DUMMY_TX, ctx->SPI_ctx.spi_buf);
+}
+
+RAMFUNC FORCE_INLINE void SPI_DMA_TX_RX_byte_array_isr(adc_context *ctx, // TODO На всякий случай перепроверить на реентрантность
+                                                       const uint8_t *tx_buf,
+                                                       volatile uint8_t *rx_buf)
+{
+   /* Check if DMA still active */
+   if (((ctx->dma_ctx.rx_channel->CCR & DMA_CCR_EN) != 0U) ||
+       ((ctx->dma_ctx.tx_channel->CCR & DMA_CCR_EN) != 0U))
+   {
+      // (*(ctx->error_count))++;
+      ctx->errs.DMA_Still_active++;
+      return;
+   }
+   DMA_channels_disable(ctx);
+
+   __DSB();
+
+   ctx->dma_ctx.tx_channel->CMAR = (uint32_t)tx_buf; // Memory address of TX buffer
+   ctx->dma_ctx.tx_channel->CNDTR = 3U;              // Number of bytes to transfer
+
+   ctx->dma_ctx.rx_channel->CMAR = (uint32_t)rx_buf; // Memory address of RX buffer
+   ctx->dma_ctx.rx_channel->CNDTR = 3U;              // Number of bytes to transfer
+
+   DMA_clear_pending_flags(ctx);
+
+   // Pull CS LOW
+   ctx->SPI_ctx.cs_port->BSRR = (uint32_t)ctx->SPI_ctx.cs_pin << 16U;
+   __DSB();
+
+   DMA_channels_enable(ctx);
+}
+
+void DMA1_Channel2_IRQHandler(void)
+{
+  /* USER CODE BEGIN DMA1_Channel2_IRQn 0 */
+    adc_dma_isr(&adc1_ctx);
+
+  /* USER CODE END DMA1_Channel2_IRQn 0 */
+  /* USER CODE BEGIN DMA1_Channel2_IRQn 1 */
+
+  /* USER CODE END DMA1_Channel2_IRQn 1 */
+}
+
+RAMFUNC FORCE_INLINE void adc_dma_isr(adc_context *ctx)
+{
+   ctx->DRDY_IsLow = (bool)0;
+   uint32_t isr = ctx->dma_ctx.dma->ISR;
+
+   /* --- Transfer Error --- */
+   if ((isr & ctx->dma_ctx.RX_transfer_err) != 0U)
+   {
+      ctx->dma_ctx.dma->IFCR = ctx->dma_ctx.RX_transfer_err;
+
+      DMA_channels_disable(ctx);
+
+      if ((ctx->SPI_ctx.spi->SR & SPI_SR_OVR) != 0U)
+      {
+         (void)ctx->SPI_ctx.spi->DR;
+         (void)ctx->SPI_ctx.spi->SR;
+         ctx->SPI_ctx.spi->CR1 &= ~SPI_CR1_SPE; // Disable SPI
+         ctx->SPI_ctx.spi->CR1 |= SPI_CR1_SPE;  // Re-enable SPI
+      }
+
+      ctx->errs.DMA_Transfer_error++;
+      // (*(ctx->error_count))++;
+      return;
+   }
+
+   /* --- Transfer Complete --- */
+   if ((isr & ctx->dma_ctx.RX_transfer_cplt) != 0U)
+   {
+      ctx->dma_ctx.dma->IFCR = ctx->dma_ctx.RX_transfer_cplt;
+
+      /* Wait until SPI fully finished */
+      uint32_t timeout = 1000;
+      while (((ctx->SPI_ctx.spi->SR & SPI_SR_BSY) != 0U) && ((--timeout) > 0U))
+      {
+      };
+      if (timeout == 0U)
+      {
+         ctx->errs.SPI_Busy++;
+         // (*(ctx->error_count))++;
+         return;
+      }
+      __DMB();
+
+      DMA_channels_disable(ctx);
+
+      ctx->SPI_ctx.cs_port->BSRR = ctx->SPI_ctx.cs_pin; // release ADC ASAP
+      __DMB();
+
+      (void)ctx->SPI_ctx.spi->DR;
+      (void)ctx->SPI_ctx.spi->SR;
+
+      /* Push sample */
+      if (!adc_push(ctx->adc_buf, ctx->SPI_ctx.spi_buf))
+      {
+         ctx->errs.Samples_RB_overflow++;
+         // (*(ctx->error_count))++;
+      }
+
+      /* Batch logic */
+      ctx->batch.size++;
+      if (ctx->batch.size >= ADC_BATCH_SIZE)
+      {
+         ctx->batch.IsReady = (bool)true;
+         ctx->batch.size = 0U;
+      }
+   }
+}
+
+RAMFUNC FORCE_INLINE bool adc_push(AdcRingBuffer_t *rb, volatile uint8_t *data) //-V2506
+{
+   uint32_t head = (uint32_t)__atomic_load_n(&rb->head, __ATOMIC_RELAXED);
+   uint32_t next = (head + 1U) & (ADC_BUFFER_ELEMENTS - 1U);
+   uint32_t tail = (uint32_t)__atomic_load_n(&rb->tail, __ATOMIC_RELAXED);
+   if (next == tail)
+   {
+      ++pusherr;
+      return false;
+   }
+   rb->buffer[head].data[0] = data[0];
+   rb->buffer[head].data[1] = data[1];
+   rb->buffer[head].data[2] = data[2];
+   __atomic_store_n(&rb->head, next, __ATOMIC_RELEASE); //-V2547 not a function
+   return true;
+}
+
+void processAdcBatches(adc_context *ctx)
+{
+    if (ctx->batch.IsReady)
+    {
+        ctx->batch.IsReady = (bool)false;
+        __DMB();
+        StreamPacket_t packet = create_packet(ctx->data_type, (uint16_t)(ADC_BATCH_SIZE * ADC_BYTES_PER_SAMPLE));
+
+        for (uint32_t i = 0; i < ADC_BATCH_SIZE; i++)
+        {
+            uint32_t idx = (ctx->adc_buf->tail + i) & (ADC_BUFFER_ELEMENTS - 1U);
+            (void)memcpy(&packet.data[i * ADC_BYTES_PER_SAMPLE], ctx->adc_buf->buffer[idx].data, ADC_BYTES_PER_SAMPLE);
+        }
+
+        // advance tail
+        ctx->adc_buf->tail = (ctx->adc_buf->tail + ADC_BATCH_SIZE) & (ADC_BUFFER_ELEMENTS - 1U);
+
+        pushPacket(ctx->uplink_stream, &packet);
+    }
+}
+
+void pushPacket(Uplink_USB_Stream *stream, StreamPacket_t *packet)
+{
+    bool full;
+    uint8_t idx;
+    __disable_irq();
+    full = queueFull(stream);
+    if (!full)
+    {
+        idx = stream->queueHead;
+        stream->queueHead = (uint8_t)((stream->queueHead + 1U) & (MAX_QUEUE - 1U));
+    }
+    else
+    {
+        ++errs;
+    }
+    __enable_irq();
+
+    if (!full)
+    {
+        StreamPacket_t *qPacket = &(stream->packetQueue[idx]);
+        qPacket->dataType = packet->dataType;
+        qPacket->length = (uint16_t)(packet->length > MAX_PACKET_SIZE ? MAX_PACKET_SIZE : packet->length);
+        (void)memcpy(qPacket->data, packet->data, qPacket->length);
+    }
+}
+
+RAMFUNC void stream_data_uplink(Uplink_USB_Stream *stream) // TODO Возможно стоит перенести в ring_buffer
+{
+    StreamPacket_t *pkt = peekPacket(stream);
+    __DMB();
+    
+    if (pkt != NULL)
+    {
+        if (pkt->length > MAX_PACKET_SIZE)
+        {
+            consumePacket(stream);
+            return;
+        }
+        static uint8_t buf[MAX_PACKET_SIZE + HEADER_SIZE + CRC_SIZE];
+        buf[0] = (uint8_t)CMD_HEADER;
+        buf[1] = (uint8_t)(pkt->dataType);
+        buf[2] = (uint8_t)((pkt->length) >> 8U);
+        buf[3] = (uint8_t)((pkt->length) & 0xFFU);
+        for (size_t i = 0U; i < pkt->length; i++)
+        {
+            buf[HEADER_SIZE + i] = pkt->data[i];
+        }
+        uint16_t total = (uint16_t)(HEADER_SIZE + pkt->length + CRC_SIZE - 1U);
+
+        CRC->CR = (CRC->CR & ~CRC_CR_POLYSIZE_Msk) | CRC_CR_POLYSIZE_1;
+        CRC->POL = 0x07U;  // Polynomial
+        CRC->INIT = 0x00U; // Initial CRC value
+        CRC->CR |= CRC_CR_RESET;
+        // __DSB(); //TODO проверить работоспособность
+        // __ISB();
+        while ((CRC->CR & CRC_CR_RESET) != 0U)
+        {
+        };
+
+        for (uint16_t i = 0U; i < total; i++)
+        {
+            *(__IO uint8_t *)&CRC->DR = buf[i];
+        }
+
+        uint8_t crc = (uint8_t)CRC->DR;
+
+        buf[HEADER_SIZE + pkt->length] = crc;
+
+        if (CDC_Transmit_FS(buf, (uint16_t)(pkt->length + HEADER_SIZE + CRC_SIZE)) == USBD_OK)
+        {
+            consumePacket(stream);
+        }
+        else
+        {
+            ++errors;
+        }
+    }
+}
+
+===========================================
+#define MAX_QUEUE 2U
+#define MAX_PACKET_SIZE 150
+#define ADC_BYTES_PER_SAMPLE 3U
+
+typedef struct AdcSample_t
+{
+   uint8_t data[ADC_BYTES_PER_SAMPLE]; 
+} AdcSample_t;
+
+typedef struct AdcRingBuffer_t
+{
+   AdcSample_t buffer[ADC_BUFFER_ELEMENTS]; 
+   volatile uint32_t head;                  
+   volatile uint32_t tail;                  
+} AdcRingBuffer_t;
+
+typedef struct Uplink_USB_Stream
+{
+    StreamPacket_t packetQueue[MAX_QUEUE]; 
+    volatile uint8_t queueHead;            
+    volatile uint8_t queueTail;            
+} Uplink_USB_Stream;
+
+typedef struct StreamPacket_t
+{
+    StreamDataType dataType;       
+    uint16_t length;               
+    uint8_t data[MAX_PACKET_SIZE]; 
+} StreamPacket_t;
+
+
+А можно ли как-то избавиться от промежуточной очереди? Будет ли это правильно?
+Вот мой код описывающий очереди:
+#define MAX_QUEUE 2U
+#define MAX_PACKET_SIZE 150
+#define ADC_BYTES_PER_SAMPLE 3U
+
+typedef struct AdcSample_t
+{
+uint8_t data[ADC_BYTES_PER_SAMPLE];
+} AdcSample_t;
+
+typedef struct AdcRingBuffer_t
+{
+AdcSample_t buffer[ADC_BUFFER_ELEMENTS];
+volatile uint32_t head;
+
+volatile uint32_t tail;
+
+} AdcRingBuffer_t;
+
+typedef struct Uplink_USB_Stream
+{
+StreamPacket_t packetQueue[MAX_QUEUE];
+volatile uint8_t queueHead;
+
+volatile uint8_t queueTail;
+
+} Uplink_USB_Stream;
+
+typedef struct StreamPacket_t
+{
+StreamDataType dataType;
+
+uint16_t length;
+
+uint8_t data[MAX_PACKET_SIZE];
+} StreamPacket_t;
+
+Может грамотно будет сделать ring buffer of unions чтобы в такой union можно было прописать и header пакета, и data type, и length msb+lsb, и CRC, и payload, который можно использовать как структуру со всеми этими параметрами и payload, а так же можно использовать как просто единый массив-пакет, который можно отправить по USB? Так будет грамотно? Или есть более правильные варианты?
+
+//=================MEM===========================
+
+
+
+typedef struct AdcRingBuffer_t
+{
+   AdcSample_t buffer[ADC_BUFFER_ELEMENTS]; /**< Массив кольцевого буфера */
+   volatile uint32_t head;                  /**< Указывает индекс головы буфера */
+   volatile uint32_t tail;                  /**< Указывает индекс хвоста буфера */
+} AdcRingBuffer_t;
